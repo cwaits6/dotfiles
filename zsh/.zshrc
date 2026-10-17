@@ -100,6 +100,11 @@ if [[ -x "$HOME/.local/bin/herdr-sync" ]]; then
   alias hu='"$HOME/.local/bin/herdr-sync"'
 fi
 
+# ------- dotfiles ------- #
+
+# Pull the latest dotfiles, re-run the installer, then reload zsh
+alias dots='git -C ~/.dotfiles pull --ff-only && ~/.dotfiles/install.sh && exec zsh'
+
 # ----------- fzf ---------- #
 
 bindkey '\ef' fzf-history-widget
