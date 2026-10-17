@@ -1,5 +1,7 @@
 # Working preferences
 
+Public dotfiles for macOS and Ubuntu/Debian, managed with GNU Stow.
+
 ## Configuration
 
 - Maintain configuration manually. Integrate installer-added snippets into the
@@ -54,3 +56,15 @@ Before committing, review the staged diff and apply these rules in order:
 
 Define a new scope here when adding a new configuration package. Resolve routine
 scope choices using these rules without asking for confirmation.
+
+## Installation
+
+- Keep `install.sh`, `Brewfile`, and README setup steps in sync when dependencies
+  or Stow packages change. Stow packages mirror `$HOME`.
+- Keep shell scripts compatible with macOS Bash 3.2. Use `clone()` and
+  `stow --restow` so installation is safe to repeat.
+- Wrap optional installer steps in `try` and report failures at the end.
+- Keep private configuration in `~/.zshrc.private`. Do not commit credentials or
+  internal infrastructure details to this public repository.
+- Check `bash -n install.sh` and ShellCheck when available, in addition to the
+  shell checks above. Do not source interactive configuration for validation.
