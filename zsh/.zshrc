@@ -50,6 +50,10 @@ export GPG_TTY="$(tty)"
 #        Autocomplete
 # -------------------------- #
 
+# ----------- bun ---------- #
+
+[[ -s "$BUN_INSTALL/_bun" ]] && source "$BUN_INSTALL/_bun"
+
 # -------- terraform ------- #
 
 if command -v terraform >/dev/null 2>&1; then

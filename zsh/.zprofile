@@ -6,12 +6,17 @@ done
 
 export HOMEBREW_CASK_OPTS="--appdir=$HOME/Applications"
 
+# ----------- bun ---------- #
+
+export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
+
 # ---------- path ---------- #
 
 setopt extended_glob null_glob
 typeset -U path
 
 path=(
+  $BUN_INSTALL/bin
   $HOME/.rd/bin
   $HOME/.docker/bin
   $HOME/.local/bin
