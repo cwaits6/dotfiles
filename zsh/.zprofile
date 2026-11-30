@@ -20,6 +20,7 @@ path=(
   $HOME/.rd/bin
   $HOME/.docker/bin
   $HOME/.local/bin
+  $HOME/.opencode/bin
   ${KREW_ROOT:-$HOME/.krew}/bin
   /usr/local/bin
   /Applications/Wireshark.app/Contents/MacOS
