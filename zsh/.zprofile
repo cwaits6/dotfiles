@@ -12,6 +12,8 @@ setopt extended_glob null_glob
 typeset -U path
 
 path=(
+  $HOME/.rd/bin
+  $HOME/.docker/bin
   $HOME/.local/bin
   ${KREW_ROOT:-$HOME/.krew}/bin
   /usr/local/bin
