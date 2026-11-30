@@ -96,6 +96,7 @@ bindkey '\ef' fzf-history-widget
 
 alias e='exit'
 alias q='exit'
+alias c='clear'
 alias cpwd='pwd | pbcopy'
 
 # -------------------------- #
