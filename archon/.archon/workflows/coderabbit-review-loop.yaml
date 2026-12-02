@@ -78,7 +78,10 @@ nodes:
     loop_group:
       max_iterations: 4
       fresh_context: true
-      until_bash: 'grep -qx clean "$ARTIFACTS_DIR/coderabbit/local-state" 2>/dev/null || { [ "$INPUTS_PR_REVIEW" = "true" ] && grep -qx exhausted "$ARTIFACTS_DIR/coderabbit/local-state" 2>/dev/null; }'
+      # An exhausted allowance ends the phase in both modes: with many parallel
+      # runs the shared hourly allowance stays empty, and waiting it out held
+      # each run for hours. The maintainer reviews what the CLI could not.
+      until_bash: 'grep -qxE "clean|exhausted" "$ARTIFACTS_DIR/coderabbit/local-state" 2>/dev/null'
       nodes:
         # Without a PR review the local CLI is the only review, so an empty
         # hourly allowance (shared by every parallel run) is waited out. A usage
@@ -91,7 +94,7 @@ nodes:
             [ "$PRR" = "true" ] && exit 0
             D="$ARTIFACTS_DIR/coderabbit"; mkdir -p "$D"; rm -f "$D/cli-unavailable"
             LOOKUP_FAILS=0
-            for i in $(seq 1 13); do
+            for i in $(seq 1 3); do
               R=$(coderabbit usage 2>/dev/null | sed -nE 's/^ *Remaining *: *([0-9]+) of.*/\1/p' | head -1)
               if [ -z "$R" ]; then
                 LOOKUP_FAILS=$((LOOKUP_FAILS + 1))
@@ -106,7 +109,7 @@ nodes:
               [ "$R" -gt 0 ] && { echo "CodeRabbit CLI reviews remaining: $R"; exit 0; }
               echo "No CLI reviews left; waiting 5 minutes."; sleep 300
             done
-            echo "CLI allowance still empty after an hour; the review step will record it."
+            echo "CLI allowance still empty after 10 minutes; the review step will record it."
 
         - id: local-review
           depends_on: [local-quota]
