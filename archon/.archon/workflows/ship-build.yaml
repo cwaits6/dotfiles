@@ -21,6 +21,11 @@ inputs:
     default: ""
     description: >-
       The work order. Empty means the run's trigger message (the brief).
+  pr_labels:
+    default: ""
+    description: >-
+      Comma-separated labels put on the draft PR when it is created. Labels
+      that do not exist in the repo are skipped.
 
 returns: ready
 
@@ -201,7 +206,9 @@ nodes:
          confirm with `git ls-remote` that the remote head matches local HEAD.
       3. If this branch already has an open PR, leave it open and update its body
          only. Otherwise `gh pr create --draft` with the title the brief gives (or a
-         title in the repo's convention).
+         title in the repo's convention). Labels to put on a new PR (comma-separated,
+         may be empty): "$INPUTS.pr_labels". Pass each one that exists in the repo
+         (`gh label list`) with `--label` on `gh pr create`; skip ones that don't.
       4. The body must start with every closing line the brief asks for, exactly
          ("Closes #N", "Part of #N", ...), on their own lines at the very top. Then
          What, Why, Tested (the checks run and their results), and anything the

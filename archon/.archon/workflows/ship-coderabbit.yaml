@@ -34,32 +34,11 @@ nodes:
     include: ship-build
     with:
       target: "$INPUTS.target"
-
-  # Runs alongside ship: label the draft PR with hold_label the moment it exists,
-  # so the ready flip does not spend a CodeRabbit PR review before the tail's
-  # local reviews (ship-build marks the PR ready when CI is green). The tail lifts
-  # the label once the local reviews are done; see coderabbit-review-loop.
-  # Polls in-process rather than through a wait: the engine lets only one
-  # suspending node own the run, and ship already does.
-  - id: hold-review
-    timeout: 36000000
-    bash: |
-      D="$ARTIFACTS_DIR/coderabbit"; mkdir -p "$D"
-      while [ ! -f "$D/ship-ended" ]; do
-        if DRAFT=$(gh pr view --json isDraft --jq .isDraft 2>/dev/null); then
-          if [ "$DRAFT" = "true" ]; then
-            if gh pr edit --add-label "$INPUTS_HOLD_LABEL" >/dev/null 2>&1; then
-              echo labeled > "$D/review-held"; echo "Labeled the draft PR $INPUTS_HOLD_LABEL."
-              "$HOME/.archon/scripts/closing-lines.sh"; exit 0
-            fi
-            echo missed > "$D/review-held"; echo "Could not apply $INPUTS_HOLD_LABEL; CodeRabbit reviews on its own."; exit 0
-          else
-            echo missed > "$D/review-held"; echo "PR was already ready; CodeRabbit reviews on its own."; exit 0
-          fi
-        fi
-        sleep 60
-      done
-      echo "ship ended without a PR."
+      # Put on the draft PR at creation, so the ready flip does not spend a
+      # CodeRabbit PR review before the tail's local reviews; the tail lifts it.
+      # (A parallel polling node deadlocked the run: the engine runs a layer to
+      # completion before the next, and the poller waited for ship to end.)
+      pr_labels: "$INPUTS.hold_label"
 
   - id: ship-ended
     depends_on: [ship]
@@ -134,7 +113,7 @@ nodes:
     with:
       hold_label: "$INPUTS.hold_label"
       pr_review: "$INPUTS.pr_review"
-    depends_on: [ship, ship-ended, hold-review, screenshots-publish, closing-lines]
+    depends_on: [ship, ship-ended, screenshots-publish, closing-lines]
     trigger_rule: all_done
 
   - id: closing-lines-final
