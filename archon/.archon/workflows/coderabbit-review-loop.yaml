@@ -12,7 +12,7 @@ description: |
   sees reviewed code; nothing is posted and the run never waits for it (whoever
   merges answers it if it landed). The tail loops on CI alone, re-reviewing CI
   fix commits with the local CLI.
-  ship-coderabbit runs it after archon-ship; run it directly with --branch on
+  ship-coderabbit runs it after ship-build; run it directly with --branch on
   a PR that already exists. Repo-agnostic: checks and rules come from the
   repo's own agent instructions (CLAUDE.md / AGENTS.md).
 
@@ -36,7 +36,7 @@ inputs:
       on CI only.
 
 nodes:
-  # archon-ship completes on advisory stops too (no_action, plan not ready);
+  # ship-build can end with only a draft (review or CI not passed);
   # only a ready PR on this branch enters the loop.
   - id: pr
     bash: |
@@ -87,7 +87,8 @@ nodes:
         - id: local-quota
           timeout: 4200000
           bash: |
-            [ $mode.output.pr_review = "true" ] && exit 0
+            PRR=$mode.output.pr_review
+            [ "$PRR" = "true" ] && exit 0
             D="$ARTIFACTS_DIR/coderabbit"; mkdir -p "$D"; rm -f "$D/cli-unavailable"
             LOOKUP_FAILS=0
             for i in $(seq 1 13); do
@@ -158,9 +159,10 @@ nodes:
         cat "$ARTIFACTS_DIR/coderabbit/cli-unavailable" >&2; exit 1
       fi
       N=$pr.output.number
+      PRR=$mode.output.pr_review
       L="$INPUTS_HOLD_LABEL"
       HELD=no
-      if [ $mode.output.pr_review != "true" ]; then
+      if [ "$PRR" != "true" ]; then
         if gh pr view "$N" --json labels --jq '.labels[].name' | grep -qxF "$L"; then
           gh pr edit "$N" --remove-label "$L" >/dev/null && HELD=yes && echo "Removed $L."
         fi
@@ -195,8 +197,8 @@ nodes:
       # review; the held PR's one review is requested by the probe, which waits
       # for the PR-review slot shared by every run.
       # Re-marking ready emits ready_for_review, which CodeRabbit auto-reviews
-      # (the label held it at archon-ship's flip). CI ignores that event.
-      if [ $mode.output.pr_review != "true" ]; then
+      # (the label held it at ship-build's ready flip). CI ignores that event.
+      if [ "$PRR" != "true" ]; then
         if [ "$HELD" = yes ] && gh pr ready "$N" --undo >/dev/null && gh pr ready "$N" >/dev/null; then
           echo "Re-marked the PR ready at $HEAD_SHA; CodeRabbit reviews it on its own. The tail loops on CI."
         else
@@ -391,6 +393,7 @@ nodes:
     when: "$pr.output.has_pr == 'true'"
     bash: |
       URL=$pr.output.url
+      PRR=$mode.output.pr_review
       if [ -s "$ARTIFACTS_DIR/coderabbit/cli-unavailable" ]; then
         echo "Local CodeRabbit review did not run on $URL:" >&2
         cat "$ARTIFACTS_DIR/coderabbit/cli-unavailable" >&2
@@ -410,7 +413,7 @@ nodes:
         echo "CodeRabbit loop ended in state '$STATE' on $URL" >&2
         exit 1
       fi
-      if [ $mode.output.pr_review != "true" ]; then
+      if [ "$PRR" != "true" ]; then
         echo "$URL: reviewed with the local CodeRabbit CLI (no PR review requested), CI green."
         exit 0
       fi

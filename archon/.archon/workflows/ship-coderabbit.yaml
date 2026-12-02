@@ -1,7 +1,7 @@
 name: ship-coderabbit
 description: |
-  archon-ship, then a CodeRabbit loop: once the delivery tail has reviewed the
-  PR internally and marked it ready, wait for CodeRabbit, address every thread
+  ship-build (our own implement, review, draft PR, CI, ready), then a CodeRabbit
+  loop: once the PR has been reviewed internally and marked ready, wait for CodeRabbit, address every thread
   and nitpick (fix, or reply with the reason it is declined), resolve the
   threads, and repeat until CodeRabbit has reviewed the head with nothing open
   and CI is green.
@@ -16,9 +16,6 @@ inputs:
     default: ""
     description: >-
       What to take through the pipeline. Empty means the run's trigger message.
-  errors:
-    default: "auto"
-    description: Silent-failure lens — auto, true, or false.
   hold_label:
     default: "skip-review"
     description: >-
@@ -34,14 +31,13 @@ inputs:
 
 nodes:
   - id: ship
-    include: archon-ship
+    include: ship-build
     with:
       target: "$INPUTS.target"
-      errors: "$INPUTS.errors"
 
   # Runs alongside ship: label the draft PR with hold_label the moment it exists,
   # so the ready flip does not spend a CodeRabbit PR review before the tail's
-  # local reviews (archon-ship marks the PR ready when CI is green). The tail lifts
+  # local reviews (ship-build marks the PR ready when CI is green). The tail lifts
   # the label once the local reviews are done; see coderabbit-review-loop.
   # Polls in-process rather than through a wait: the engine lets only one
   # suspending node own the run, and ship already does.
@@ -53,7 +49,8 @@ nodes:
         if DRAFT=$(gh pr view --json isDraft --jq .isDraft 2>/dev/null); then
           if [ "$DRAFT" = "true" ]; then
             if gh pr edit --add-label "$INPUTS_HOLD_LABEL" >/dev/null 2>&1; then
-              echo labeled > "$D/review-held"; echo "Labeled the draft PR $INPUTS_HOLD_LABEL."; exit 0
+              echo labeled > "$D/review-held"; echo "Labeled the draft PR $INPUTS_HOLD_LABEL."
+              "$HOME/.archon/scripts/closing-lines.sh"; exit 0
             fi
             echo missed > "$D/review-held"; echo "Could not apply $INPUTS_HOLD_LABEL; CodeRabbit reviews on its own."; exit 0
           else
@@ -68,6 +65,13 @@ nodes:
     depends_on: [ship]
     trigger_rule: all_done
     bash: mkdir -p "$ARTIFACTS_DIR/coderabbit" && touch "$ARTIFACTS_DIR/coderabbit/ship-ended"
+
+  # The brief's closing lines are the maintainer's decision. ship-build writes
+  # them; this re-asserts them after ship, and again after the CodeRabbit loop.
+  - id: closing-lines
+    depends_on: [ship]
+    trigger_rule: all_done
+    bash: '"$HOME/.archon/scripts/closing-lines.sh"'
 
   # A screenshot problem never stops the run: every node below runs on all_done,
   # and the upload script exits 0 and says so on the PR when it fails.
@@ -123,12 +127,18 @@ nodes:
     with:
       artifacts: "$ARTIFACTS_DIR"
 
-  # Shares this run's worktree and artifact store; skips itself when archon-ship
+  # Shares this run's worktree and artifact store; skips itself when ship-build
   # stopped without a ready PR.
   - id: coderabbit
     include: coderabbit-review-loop
     with:
       hold_label: "$INPUTS.hold_label"
       pr_review: "$INPUTS.pr_review"
-    depends_on: [ship, ship-ended, hold-review, screenshots-publish]
+    depends_on: [ship, ship-ended, hold-review, screenshots-publish, closing-lines]
     trigger_rule: all_done
+
+  - id: closing-lines-final
+    depends_on: [coderabbit]
+    trigger_rule: all_done
+    bash: '"$HOME/.archon/scripts/closing-lines.sh"'
+

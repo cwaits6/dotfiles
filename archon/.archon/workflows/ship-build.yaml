@@ -1,0 +1,307 @@
+name: ship-build
+description: |
+  Our own build primitive: take a brief to a ready pull request using only our
+  nodes, no bundled pack. Plan against the current repo first (end with no PR
+  when the work is already done; fail with the question when it needs the
+  maintainer), implement the plan, have a fresh reviewer check the work against
+  the brief, the plan and the repo's rules, repeat until the reviewer passes it,
+  open a draft PR whose body starts with the brief's closing lines, loop on
+  CI until the head is green, then mark the PR ready.
+
+  Repo-agnostic: commands, checks and conventions come from the repo's own
+  agent instructions (AGENTS.md / CLAUDE.md). ship-coderabbit includes it as
+  its `ship` step; it also runs alone.
+
+  NOT for: merging (always the maintainer), publishing or releasing.
+
+requires: [github]
+
+inputs:
+  target:
+    default: ""
+    description: >-
+      The work order. Empty means the run's trigger message (the brief).
+
+returns: ready
+
+nodes:
+  # Ground the brief in the repo as it is now, before spending on code. The plan
+  # is the implementer's route and the reviewer's second yardstick.
+  - id: plan
+    model: large
+    prompt: |
+      You are planning a work order before anyone writes code. Do not edit code or
+      commit.
+
+      Work order override (use it when non-empty): $INPUTS.target
+      Original brief: $ARGUMENTS
+
+      1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md, or equivalent)
+         and every document they name as rules. If the brief names an issue, read
+         it in full with `gh issue view`, including its comments.
+      2. Ground the brief in the code as it is now (`git fetch -q origin`; read
+         origin's default branch). Check that every file, function, command and
+         dependency the brief names exists and behaves as the brief assumes. Check
+         whether the work, or part of it, is already done on the default branch or
+         in an open PR (`gh pr list`).
+      3. For a bug whose cause the brief does not establish, find the root cause
+         first: reproduce it and trace it. A fix for a guessed cause is not a plan.
+      4. Write $ARTIFACTS_DIR/build/plan.md (mkdir -p): the approach in a few
+         sentences; the files to change and what changes in each; for every
+         acceptance item, how it will be met and the test that proves it; what
+         stays out of scope; and any brief facts that turned out wrong, with what
+         is true instead.
+
+      Then decide:
+      - "proceed": the work is owed and the plan meets every acceptance item
+        within the repo's rules. Small factual drift in the brief (a renamed
+        file, a moved function) is not a reason to stop; note it in the plan.
+      - "done": the default branch already does everything the brief asks.
+        Give the evidence in `reason`.
+      - "blocked": proceeding needs a decision only the maintainer can make
+        (product behavior the brief leaves open, a change to a recorded
+        decision, scope beyond the brief, a brief that contradicts the repo's
+        rules). Put the exact question, with your recommendation, in `question`.
+    output_format:
+      type: object
+      properties:
+        decision: { type: string, enum: [proceed, done, blocked] }
+        reason: { type: string }
+        question: { type: string }
+      required: [decision, reason]
+
+  - id: plan-blocked
+    depends_on: [plan]
+    when: "$plan.output.decision == 'blocked'"
+    bash: |
+      Q=$plan.output.question
+      R=$plan.output.reason
+      printf 'Planning stopped for a maintainer decision.\nQuestion: %s\nWhy: %s\nPlan: %s\n' "$Q" "$R" "$ARTIFACTS_DIR/build/plan.md" >&2
+      exit 1
+
+  - id: plan-done
+    depends_on: [plan]
+    when: "$plan.output.decision == 'done'"
+    bash: |
+      R=$plan.output.reason
+      printf 'No work owed: %s\n' "$R"
+
+  # Implement, then an independent review; repeat until the reviewer passes it.
+  # The reviewer owns the verdict file; the loop and later gates read only that.
+  - id: build
+    depends_on: [plan]
+    when: "$plan.output.decision == 'proceed'"
+    loop_group:
+      max_iterations: 4
+      until_bash: 'grep -qx ready "$ARTIFACTS_DIR/build/verdict" 2>/dev/null'
+      nodes:
+        - id: implement
+          model: large
+          prompt: |
+            You are implementing a work order in this worktree, on its own branch cut
+            from the default branch.
+
+            Work order override (use it when non-empty): $INPUTS.target
+            Original brief: $ARGUMENTS
+
+            Read the repo's agent instructions (AGENTS.md, CLAUDE.md, or equivalent)
+            and every document they name as rules before writing code; they are
+            binding. If the brief names an issue, read it in full with `gh issue view`.
+            The brief's acceptance items are the contract. Follow the plan in
+            $ARTIFACTS_DIR/build/plan.md; if the code shows a step of it is wrong, do
+            what is right and add a "Deviations" note to the end of plan.md saying why.
+
+            Findings from the previous review round (empty on the first round; when
+            present, this round's job is to resolve every one of them):
+            $LOOP_PREV.review.output
+
+            1. Make the change. Stay inside the files and scope the brief allows.
+            2. Run the full checks the repo's instructions require before pushing,
+               and fix what fails. Do not hand over red checks.
+            3. Commit with the repo's commit convention. Give merge commits a
+               conventional message. Do not push and do not open a PR; later steps do.
+
+            Never force-push, rebase or amend a pushed commit. If the brief's facts
+            don't hold, or a decision only the maintainer can make blocks the work,
+            write the question to $ARTIFACTS_DIR/build/blocked.md (mkdir -p) and stop.
+            Finish by listing what you changed and the checks you ran with their results.
+
+        - id: review
+          depends_on: [implement]
+          context: fresh
+          model: large
+          prompt: |
+            You are the independent reviewer for a change another agent just made in
+            this worktree. You did not write it; judge it against the contract.
+
+            Work order override (when non-empty): $INPUTS.target
+            Original brief: $ARGUMENTS
+
+            1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md, or equivalent)
+               and the documents they name as rules. If the brief names an issue, read
+               it with `gh issue view`.
+            2. Read the whole change: `git fetch -q origin`, then
+               `git diff origin/HEAD...HEAD` and `git log origin/HEAD..HEAD`.
+            3. Run the full checks the repo's instructions require before pushing.
+               Any failure is a finding.
+            4. Read the plan in $ARTIFACTS_DIR/build/plan.md. Check every acceptance
+               item in the brief and issue against the code and tests, not the commit
+               messages. A departure from the plan is a finding unless plan.md's
+               Deviations note justifies it. Check the repo's hard rules. Look for
+               real bugs: wrong behavior, unhandled errors, edits outside the brief's
+               scope, tests that would pass without the fix.
+            5. If $ARTIFACTS_DIR/build/blocked.md exists, the implementer stopped for a
+               maintainer decision: set ready false and repeat that question as your
+               finding.
+
+            Do not edit code or commit. Record the verdict for the loop: mkdir -p
+            $ARTIFACTS_DIR/build, then write exactly `ready` or `not-ready` to
+            $ARTIFACTS_DIR/build/verdict, and write your findings (or "none") to
+            $ARTIFACTS_DIR/build/review.md. Set ready only when every check passes,
+            every acceptance item is met and no finding remains that should block a
+            merge. Style preferences do not block.
+          output_format:
+            type: object
+            properties:
+              ready: { type: boolean }
+              findings: { type: string }
+            required: [ready, findings]
+
+  # A loop that ran out of rounds fails, but its commits are real work: the PR
+  # still opens (as a draft with the open findings) so nothing is stranded.
+  - id: build-state
+    depends_on: [build, plan]
+    trigger_rule: all_done
+    when: "$plan.output.decision == 'proceed'"
+    bash: |
+      if grep -qx ready "$ARTIFACTS_DIR/build/verdict" 2>/dev/null && [ ! -s "$ARTIFACTS_DIR/build/blocked.md" ]; then
+        echo '{"ready":"true"}'
+      else
+        echo '{"ready":"false"}'
+      fi
+    output_format:
+      type: object
+      properties:
+        ready: { type: string }
+      required: [ready]
+
+  - id: open-pr
+    depends_on: [build-state]
+    model: medium
+    prompt: |
+      Push this worktree's branch and open its pull request as a draft.
+
+      Original brief: $ARGUMENTS
+      Reviewer verdict ready: $build-state.output.ready
+
+      1. Read the repo's agent instructions for PR conventions (title format, body
+         sections). If there are no commits ahead of origin's default branch, write
+         nothing, open nothing, and report that.
+      2. Push: `git push origin HEAD:refs/heads/$(git branch --show-current)` and
+         confirm with `git ls-remote` that the remote head matches local HEAD.
+      3. If this branch already has an open PR, leave it open and update its body
+         only. Otherwise `gh pr create --draft` with the title the brief gives (or a
+         title in the repo's convention).
+      4. The body must start with every closing line the brief asks for, exactly
+         ("Closes #N", "Part of #N", ...), on their own lines at the very top. Then
+         What, Why, Tested (the checks run and their results), and anything the
+         brief asks the body to include.
+      5. If the reviewer verdict is not "true", add a "Not ready" section quoting
+         $ARTIFACTS_DIR/build/review.md and, if present, $ARTIFACTS_DIR/build/blocked.md.
+
+      Never mark the PR ready, merge it, or force-push. Report the PR number and URL.
+    output_format:
+      type: object
+      properties:
+        number: { type: number }
+        url: { type: string }
+      required: [number, url]
+
+  # Only a reviewed build goes on to CI and the ready flip.
+  - id: ci
+    depends_on: [open-pr, build-state]
+    when: "$build-state.output.ready == 'true'"
+    loop_group:
+      max_iterations: 24
+      fresh_context: true
+      until_bash: 'grep -qxE "green|blocked" "$ARTIFACTS_DIR/build/ci-state" 2>/dev/null'
+      nodes:
+        - id: ci-probe
+          timeout: 120000
+          bash: |
+            set -uo pipefail
+            D="$ARTIFACTS_DIR/build"; mkdir -p "$D"
+            N=$open-pr.output.number
+            if [ -s "$D/blocked.md" ]; then echo blocked > "$D/ci-state"; echo '{"state":"blocked","head":""}'; exit 0; fi
+            HEAD=$(gh pr view "$N" --json headRefOid --jq .headRefOid)
+            B=$(gh pr checks "$N" --json bucket --jq '[.[].bucket | select(. != "skipping")] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end' 2>/dev/null || echo pending)
+            [ "$B" = green ] && echo green > "$D/ci-state"
+            printf '{"state":"%s","head":"%s"}\n' "$B" "$HEAD"
+          output_format:
+            type: object
+            properties:
+              state: { type: string }
+              head: { type: string }
+            required: [state, head]
+
+        - id: ci-fix
+          depends_on: [ci-probe]
+          when: "$ci-probe.output.state == 'red'"
+          model: large
+          prompt: |
+            Pull request #$open-pr.output.number ($open-pr.output.url) is red on head
+            $ci-probe.output.head. Read the repo's agent instructions first; they are
+            binding.
+
+            Read the failing logs (`gh pr checks $open-pr.output.number`, then
+            `gh run view <run> --log-failed`). Red this branch caused is your work:
+            fix it, run the checks the repo requires for what you touched, commit in
+            the repo's convention, push with
+            `git push origin HEAD:refs/heads/$(git branch --show-current)` and confirm
+            the remote head with `git ls-remote`. Red the branch cannot have caused (an
+            infrastructure flake) gets one `gh run rerun --failed` per check per head;
+            if the same check is red again on the same head, explain it in
+            $ARTIFACTS_DIR/build/blocked.md and stop.
+
+            Never force-push, rebase, merge the PR or mark it ready. Finish by stating
+            what failed, what you changed and what was pushed.
+
+        - id: ci-pause
+          depends_on: [ci-probe, ci-fix]
+          trigger_rule: none_failed_min_one_success
+          when: "$ci-probe.output.state != 'green' && $ci-probe.output.state != 'blocked'"
+          wait:
+            duration_ms: 240000
+
+  - id: ready
+    depends_on: [ci, open-pr]
+    bash: |
+      set -uo pipefail
+      N=$open-pr.output.number
+      URL=$open-pr.output.url
+      STATE=$(cat "$ARTIFACTS_DIR/build/ci-state" 2>/dev/null || echo missing)
+      if [ "$STATE" != green ]; then
+        echo "CI did not reach green on $URL (state: $STATE)." >&2
+        cat "$ARTIFACTS_DIR/build/blocked.md" >&2 2>/dev/null
+        exit 1
+      fi
+      gh pr ready "$N" >/dev/null
+      printf '{"ready":"true","number":%s,"url":"%s"}\n' "$N" "$URL"
+    output_format:
+      type: object
+      properties:
+        ready: { type: string }
+        number: { type: number }
+        url: { type: string }
+      required: [ready, number, url]
+
+  # A build the reviewer never passed ends the run failed, so the watcher flags it
+  # for a person; the draft PR (with its "Not ready" section) holds the work.
+  - id: not-ready
+    depends_on: [open-pr, build-state]
+    when: "$build-state.output.ready != 'true'"
+    bash: |
+      URL=$open-pr.output.url
+      echo "The build was not passed by review; draft PR $URL holds the work." >&2
+      cat "$ARTIFACTS_DIR/build/blocked.md" "$ARTIFACTS_DIR/build/review.md" >&2 2>/dev/null
+      exit 1
