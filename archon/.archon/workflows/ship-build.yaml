@@ -241,6 +241,11 @@ nodes:
             N=$open-pr.output.number
             if [ -s "$D/blocked.md" ]; then echo blocked > "$D/ci-state"; echo '{"state":"blocked","head":""}'; exit 0; fi
             HEAD=$(gh pr view "$N" --json headRefOid --jq .headRefOid)
+            # A PR that conflicts with its base gets no pull_request checks at all, so it
+            # would read as pending forever; send it to ci-fix to merge the base in.
+            if [ "$(gh pr view "$N" --json mergeable --jq .mergeable)" = CONFLICTING ]; then
+              printf '{"state":"red","head":"%s"}\n' "$HEAD"; exit 0
+            fi
             B=$(gh pr checks "$N" --json bucket --jq '[.[].bucket | select(. != "skipping")] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end' 2>/dev/null || echo pending)
             [ "$B" = green ] && echo green > "$D/ci-state"
             printf '{"state":"%s","head":"%s"}\n' "$B" "$HEAD"
@@ -260,7 +265,11 @@ nodes:
             $ci-probe.output.head. Read the repo's agent instructions first; they are
             binding.
 
-            Read the failing logs (`gh pr checks $open-pr.output.number`, then
+            If the PR conflicts with its base (`gh pr view $open-pr.output.number --json mergeable`
+            says CONFLICTING), there are no checks to read: merge origin's base branch in with a
+            conventional merge message, resolve the conflicts as the repo's instructions say
+            (lockfiles are regenerated, not hand-merged), run the required checks, and push.
+            Otherwise read the failing logs (`gh pr checks $open-pr.output.number`, then
             `gh run view <run> --log-failed`). Red this branch caused is your work:
             fix it, run the checks the repo requires for what you touched, commit in
             the repo's convention, push with
