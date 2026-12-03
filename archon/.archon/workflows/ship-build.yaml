@@ -277,8 +277,8 @@ nodes:
           depends_on: [ci-probe, ci-fix]
           trigger_rule: none_failed_min_one_success
           when: "$ci-probe.output.state != 'green' && $ci-probe.output.state != 'blocked'"
-          wait:
-            duration_ms: 240000
+          timeout: 300000
+          bash: sleep 240
 
   - id: ready
     depends_on: [ci, open-pr]

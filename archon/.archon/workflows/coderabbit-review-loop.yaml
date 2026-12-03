@@ -318,8 +318,8 @@ nodes:
         # The wait must be the body's only sink, so it hangs off every sibling and
         # runs only when the probe asked for a short wait.
         - id: cr-pause
-          wait:
-            duration_ms: 300000
+          timeout: 360000
+          bash: sleep 300
           when: "$cr-probe.output.wait == 'short'"
           depends_on: [cr-probe, cr-fix, cr-hold]
           trigger_rule: none_failed_min_one_success
@@ -384,8 +384,8 @@ nodes:
             title. Finish by stating what failed, what you changed and what was pushed.
 
         - id: ci-pause
-          wait:
-            duration_ms: 300000
+          timeout: 360000
+          bash: sleep 300
           when: "$ci-probe.output.state == 'pending'"
           depends_on: [ci-probe, ci-fix]
           trigger_rule: none_failed_min_one_success
