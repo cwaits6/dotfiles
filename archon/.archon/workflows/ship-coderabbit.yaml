@@ -72,14 +72,19 @@ nodes:
       4. Web, when app/ or components/ changed:
          - Start this worktree's dev server on a free port (`npm run dev -- -p <port>`,
            never assume 3000) against the shared local stack. Never stop, restart or
-           reset that stack, and never write to it beyond what signing in does.
+           reset that stack. A page that needs an env var the worktree lacks (prayer
+           keys, store URLs) gets a throwaway value or the .env.example placeholder,
+           passed in the server's environment, never written to a file. If the screen
+           needs a switch turned on or a fixture row the seed lacks, use the e2e
+           spec's own fixture, and put every row and setting back as you found it.
          - Sign in at /login as a seeded person whose role sees the change. Find the
            email and password in supabase/seed.sql or the e2e helpers under e2e/.
          - With Playwright (already a devDependency), capture each screen as an
            "after" at 390 and 1280 wide, full page, light mode.
          - For a screen that exists on origin/main, capture the "before" too: add a
            detached worktree of `git merge-base HEAD origin/main` in a temp folder,
-           symlink this worktree's node_modules into it, start it on a second free
+           copy this worktree's node_modules into it with `cp -c -R` (an APFS clone;
+           a symlink breaks Turbopack), start it on a second free
            port, and capture the same screens at the same widths. A new screen has
            no before.
          - Stop every server you started and remove the temp worktree.
