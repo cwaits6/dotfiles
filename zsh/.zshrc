@@ -88,6 +88,12 @@ alias sz='source ~/.zshrc'
 alias nzp='nvim ~/.zprofile'
 alias szp='source ~/.zprofile'
 
+# ---------- herdr --------- #
+
+if [[ -x "$HOME/.local/bin/herdr-sync" ]]; then
+  alias hu='"$HOME/.local/bin/herdr-sync"'
+fi
+
 # ----------- fzf ---------- #
 
 bindkey '\ef' fzf-history-widget

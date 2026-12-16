@@ -43,3 +43,22 @@ stow ghostty
 stow claude
 stow --no-folding herdr
 ```
+
+## Herdr
+
+After stowing `herdr` and `zsh`, run `herdr-sync` (alias `hu` in new shells)
+for first-time setup or updates. Requires Git, Python 3, and Herdr or Homebrew.
+It upgrades Herdr through Homebrew or mise, installs missing Auto Title and
+Plugin Manager plugins, updates GitHub-managed plugins, and refreshes Codex and
+OpenCode integrations when their CLIs are installed. New Auto Title installs
+follow stable releases; existing plugin refs and disabled states are preserved.
+
+Use `hu --no-upgrade` to refresh plugins/integrations only. Direct installs use
+Herdr’s native updater when no sessions are running; Nix installs need
+their own configuration updated. The command reloads running sessions and restarts
+current Auto Title instances without stopping Herdr servers. Restart agent apps
+to load changed integrations; an Auto Title upgrade from before 0.8.0 needs one
+manual server restart after active work finishes.
+
+Plugin Manager opens with **Hyper+Space**, then **Shift+P**. Keep `--no-folding`
+when stowing Herdr so session data and installed plugins stay local to each Mac.

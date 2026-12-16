@@ -1,0 +1,120 @@
+#!/bin/zsh
+# Set up or refresh this computer's Herdr installation without stopping servers.
+set -euo pipefail
+
+case "${1:-}" in
+  -h|--help)
+    print 'Usage: herdr-sync [--no-upgrade]'
+    print 'Install/update Herdr, refresh plugins and integrations, and validate config.'
+    print 'Use --no-upgrade to refresh plugins/integrations without upgrading Herdr.'
+    exit 0
+    ;;
+  ''|--no-upgrade) ;;
+  *) print -u2 "Unknown option: $1"; exit 1 ;;
+esac
+(( $# <= 1 )) || { print -u2 'Expected at most one option.'; exit 1; }
+
+for tool in git python3; do
+  command -v "$tool" >/dev/null || { print -u2 "Install $tool first."; exit 1; }
+done
+
+if ! command -v herdr >/dev/null; then
+  command -v brew >/dev/null || { print -u2 'Install Herdr or Homebrew first.'; exit 1; }
+  brew install herdr
+  rehash
+fi
+
+herdr_bin="$(command -v herdr)"
+# Resolve mise shims before following symlinks; do not mistake them for direct installs.
+if [[ "$herdr_bin" == */shims/herdr ]]; then
+  command -v mise >/dev/null || { print -u2 'Cannot resolve the Herdr shim without mise.'; exit 1; }
+  herdr_bin="$(mise which herdr)"
+fi
+resolved_bin="${herdr_bin:A}"
+
+print "Herdr: $(herdr --version) ($resolved_bin)"
+if [[ "${1:-}" != --no-upgrade ]]; then
+  case "$resolved_bin" in
+    */Cellar/herdr/*/bin/herdr)
+      # Use the brew that owns this binary, including custom prefixes and Intel Macs.
+      brew_bin="${resolved_bin%%/Cellar/herdr/*}/bin/brew"
+      [[ -x "$brew_bin" ]] || { print -u2 "Cannot find $brew_bin"; exit 1; }
+      print 'Checking Homebrew for Herdr updates...'
+      "$brew_bin" update
+      outdated="$("$brew_bin" outdated --formula herdr)"
+      if [[ -n "$outdated" ]]; then
+        # Retain the old binary for running Herdr servers until they are restarted.
+        HOMEBREW_NO_INSTALL_CLEANUP=1 "$brew_bin" upgrade herdr
+      else
+        print 'Herdr is current in Homebrew.'
+      fi
+      ;;
+    */installs/herdr/*/bin/herdr)
+      print 'Checking mise for Herdr updates...'
+      mise upgrade herdr
+      ;;
+    /nix/store/*)
+      print -u2 'Nix-managed Herdr: update its flake/profile configuration separately.'
+      ;;
+    *)
+      # The native updater can stop legacy servers. Defer it while any session runs.
+      running_count="$(herdr session list --json | python3 -c 'import json,sys; print(sum(bool(s["running"]) for s in json.load(sys.stdin)["sessions"]))')"
+      if (( running_count )); then
+        print -u2 'Direct install: Herdr upgrade deferred while sessions are running.'
+        print -u2 'When they are stopped, rerun herdr-sync to use the native updater.'
+      else
+        herdr update
+      fi
+      ;;
+  esac
+  rehash
+fi
+
+herdr config check
+
+# Keep existing refs, disabled plugins, and local links. Only seed missing plugins.
+plugin_inventory="$(herdr plugin list --json)"
+plugin_field() {
+  print -r -- "$plugin_inventory" | python3 -c '
+import json, sys
+plugin = next((p for p in json.load(sys.stdin)["result"]["plugins"] if p["plugin_id"] == sys.argv[1]), {})
+print(plugin.get(sys.argv[2], ""))
+' "$1" "$2"
+}
+
+auto_title_version="$(plugin_field herdr.auto-title version)"
+auto_title_enabled="$(plugin_field herdr.auto-title enabled)"
+if [[ -z "$auto_title_version" ]]; then
+  herdr plugin install kryptamine/herdr-auto-title --ref stable
+fi
+if [[ -z "$(plugin_field ray.plugin-manager version)" ]]; then
+  herdr plugin install speardragon/herdr-plugin-manager
+fi
+herdr plugin update
+
+for agent in codex opencode; do
+  if command -v "$agent" >/dev/null; then
+    herdr integration install "$agent"
+  else
+    print "Skipping $agent integration: CLI is not installed. Rerun after installing it."
+  fi
+done
+
+running_sessions="$(herdr session list --json | python3 -c 'import json,sys; print("\n".join(s["name"] for s in json.load(sys.stdin)["sessions"] if s["running"]))')"
+autoload -Uz is-at-least
+for session_name in "${(@f)running_sessions}"; do
+  [[ -n "$session_name" ]] || continue
+  herdr --session "$session_name" server reload-config
+  if [[ "$auto_title_enabled" == False ]]; then
+    print "Auto Title remains disabled in $session_name."
+  elif [[ -n "$auto_title_version" ]] && ! is-at-least 0.8.0 "$auto_title_version"; then
+    print -u2 "Auto Title in $session_name needs one manual Herdr server restart after upgrading from $auto_title_version."
+  else
+    herdr --session "$session_name" plugin action invoke herdr.auto-title.restart
+  fi
+done
+
+herdr integration status
+herdr status
+print 'Herdr sync complete. Restart existing agent apps to load changed integrations.'
+print 'No Herdr servers were stopped. Review the status above for any pending restart.'

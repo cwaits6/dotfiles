@@ -46,3 +46,10 @@ switch_workspace = "cmd+alt+shift+1..9"
 previous_agent = "ctrl+alt+shift+k"
 next_agent = "ctrl+alt+shift+j"
 focus_agent = "ctrl+alt+shift+1..9"
+
+# Plugins
+[[keys.command]]
+key = "prefix+shift+p"
+type = "plugin_action"
+command = "ray.plugin-manager.open"
+description = "open plugin manager"
