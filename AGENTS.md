@@ -25,18 +25,32 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) with a required
 scope from the table below. Keep each commit focused on one logical change and
 stage only its changes, preserving unrelated work.
 
-Scopes identify the configuration affected:
+Choose the scope by the primary purpose of the change, not the number or location
+of files touched. Supporting aliases, scripts, and documentation inherit the scope
+of the tool or workflow they serve, even when they live in another package or the
+root README.
 
 | Scope | Responsibility |
 | --- | --- |
 | `zsh` | Shell startup, environment variables, PATH, aliases, functions, completions, and prompt |
 | `nvim` | Neovim configuration, plugins, keymaps, and plugin lockfile |
 | `ghostty` | Ghostty terminal configuration and keybindings |
-| `herdr` | Herdr multiplexer configuration and navigation |
+| `herdr` | Herdr configuration, navigation, setup, plugins, integrations, and updates |
 | `claude` | Claude Code configuration, agents, and skills |
-| `repo` | Shared repository instructions, root documentation, Stow rules, and repository-wide tooling |
+| `repo` | Shared repository instructions, general repository documentation, Stow rules, and repository-wide tooling |
 
-Bun and container CLI PATH changes use `zsh`; Neovim plugin lockfile updates use
-`nvim`. Documentation about one tool uses that tool's scope. Use `repo` for an
-indivisible change spanning multiple configurations; otherwise split independent
-changes. Define a new scope here when adding a new configuration package.
+Before committing, review the staged diff and apply these rules in order:
+
+1. If the change primarily serves one tool, use that tool's scope for the entire
+   logical change, including supporting configuration in other packages.
+2. Use `zsh` for shell behavior or environment changes whose primary purpose is
+   shell configuration. Supporting shell entries for another tool inherit that
+   tool's scope.
+3. Split independent changes to different tools into separate commits, each with
+   its own scope.
+4. Use `repo` only when the purpose is shared repository maintenance or an
+   indivisible change across tools with no single primary tool. Touching multiple
+   packages or the root README alone does not justify `repo`.
+
+Define a new scope here when adding a new configuration package. Resolve routine
+scope choices using these rules without asking for confirmation.
