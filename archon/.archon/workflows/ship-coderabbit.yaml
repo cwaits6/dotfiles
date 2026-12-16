@@ -54,8 +54,52 @@ nodes:
 
   # A screenshot problem never stops the run: every node below runs on all_done,
   # and the upload script exits 0 and says so on the PR when it fails.
-  - id: screenshots-gate
+  # Nothing else captures screenshots; before this node the gate only found the
+  # ones a build happened to save, and most PRs had none.
+  - id: screenshots-capture
     depends_on: [ship-ended]
+    trigger_rule: all_done
+    model: large
+    prompt: |
+      Capture screenshots of what this run's pull request changes on screen, for
+      reviewers. A later step chooses among them and publishes them; you only capture.
+
+      1. If `gh pr view --json number` finds no PR for this branch, stop.
+      2. Run `gh pr diff --name-only`. If no file under app/, components/, mobile/src/
+         or a stylesheet changed, stop: nothing to show.
+      3. Work out which screens the change shows: each changed page or component, and
+         the screen a person opens to see it. Read the PR body for what to look at.
+      4. Web, when app/ or components/ changed:
+         - Start this worktree's dev server on a free port (`npm run dev -- -p <port>`,
+           never assume 3000) against the shared local stack. Never stop, restart or
+           reset that stack, and never write to it beyond what signing in does.
+         - Sign in at /login as a seeded person whose role sees the change. Find the
+           email and password in supabase/seed.sql or the e2e helpers under e2e/.
+         - With Playwright (already a devDependency), capture each screen as an
+           "after" at 390 and 1280 wide, full page, light mode.
+         - For a screen that exists on origin/main, capture the "before" too: add a
+           detached worktree of `git merge-base HEAD origin/main` in a temp folder,
+           symlink this worktree's node_modules into it, start it on a second free
+           port, and capture the same screens at the same widths. A new screen has
+           no before.
+         - Stop every server you started and remove the temp worktree.
+      5. Phone app, when mobile/src/ changed: run `npm run ios:check -- <groups>` in
+         mobile/ for the flow groups that show the change (mobile/README.md, "Which
+         flows run when"). It takes a lock shared with other runs; wait for it.
+         Copy the screenshots it writes for the changed screens. Use the default text
+         size and light mode only.
+      6. Save each image in $ARTIFACTS_DIR/screenshots/ (mkdir -p it), named
+         `before-<screen>-<width>.png` / `after-<screen>-<width>.png`, with the
+         screen in kebab case; for the phone, use `phone` as the width.
+      7. Show only seeded or fixture data. The shared stack also holds rows people
+         typed by hand, so pick pages and people from the seed. Never capture tokens,
+         invite or sign-in links, or a real address, phone or email.
+
+      If a step fails, keep what you have, say what failed in your final message, and
+      stop. Do not edit the PR or push commits.
+
+  - id: screenshots-gate
+    depends_on: [screenshots-capture]
     trigger_rule: all_done
     bash: |
       if gh pr view --json number >/dev/null 2>&1 && [ -n "$(find "$ARTIFACTS_DIR/screenshots" -type f 2>/dev/null | head -1)" ]; then
