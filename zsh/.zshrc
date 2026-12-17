@@ -147,34 +147,6 @@ al() {
   [[ -n "$arn" ]] && echo "Caller: $arn"
 }
 
-# ---------- herdr --------- #
-
-# Upgrade herdr, refresh any outdated agent integrations, update plugins.
-herdr-up() {
-  brew upgrade herdr || return 1
-
-  # Integrations: reinstall whichever ones `status` reports as outdated.
-  # Line format: "<name>[ (experimental)]: <state> (...)"
-  local -a outdated
-  outdated=(${(f)"$(herdr integration status 2>&1 | awk -F': ' '$2 ~ /^outdated/ { split($1, a, " "); print a[1] }')"})
-
-  if (( ${#outdated} )); then
-    local name
-    for name in $outdated; do
-      echo "==> Updating herdr integration: $name"
-      herdr integration install "$name" || echo "!! failed: $name"
-    done
-  else
-    echo "==> herdr integrations: all current"
-  fi
-
-  echo "==> Updating herdr plugins"
-  herdr plugin update --yes
-
-  # Flag if the running server still needs a restart to pick up the new binary.
-  herdr status 2>&1 | grep -E 'restart_needed|server_binary_stale'
-}
-
 # ----------- fzf ---------- #
 
 if command -v fzf >/dev/null 2>&1; then
