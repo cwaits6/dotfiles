@@ -342,7 +342,12 @@ nodes:
             N=$pr.output.number
             if [ -s "$D/blocked.md" ]; then echo blocked > "$D/state"; echo '{"state":"blocked"}'; exit 0; fi
             HEAD=$(gh pr view "$N" --json headRefOid --jq .headRefOid)
-            B=$(gh pr checks "$N" --json bucket --jq '[.[].bucket] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end' 2>/dev/null || echo pending)
+            # Wait only on the base branch's required checks, so optional jobs (macOS runners
+            # short on capacity) never hold the run; with none required, all but simulator.
+            Q='[.[] | .bucket] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end'
+            B=$(gh pr checks "$N" --required --json bucket,name --jq "$Q" 2>/dev/null) || B=""
+            [ -n "$B" ] || B=$(gh pr checks "$N" --json bucket,name --jq "[.[] | select(.name | test(\"simulator\"; \"i\") | not)] | $Q" 2>/dev/null) || B=pending
+            [ -n "$B" ] || B=pending
             if [ "$B" = green ]; then echo done > "$D/state"; fi
             printf '{"state":"%s","head":"%s"}\n' "$B" "$HEAD"
           output_format:

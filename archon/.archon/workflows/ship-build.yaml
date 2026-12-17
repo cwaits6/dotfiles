@@ -246,7 +246,12 @@ nodes:
             if [ "$(gh pr view "$N" --json mergeable --jq .mergeable)" = CONFLICTING ]; then
               printf '{"state":"red","head":"%s"}\n' "$HEAD"; exit 0
             fi
-            B=$(gh pr checks "$N" --json bucket --jq '[.[].bucket | select(. != "skipping")] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end' 2>/dev/null || echo pending)
+            # Wait only on the base branch's required checks, so optional jobs (macOS runners
+            # short on capacity) never hold the run; with none required, all but simulator.
+            Q='[.[] | .bucket | select(. != "skipping")] | if length == 0 then "pending" elif any(. == "fail" or . == "cancel") then "red" elif any(. == "pending") then "pending" else "green" end'
+            B=$(gh pr checks "$N" --required --json bucket,name --jq "$Q" 2>/dev/null) || B=""
+            [ -n "$B" ] || B=$(gh pr checks "$N" --json bucket,name --jq "[.[] | select(.name | test(\"simulator\"; \"i\") | not)] | $Q" 2>/dev/null) || B=pending
+            [ -n "$B" ] || B=pending
             [ "$B" = green ] && echo green > "$D/ci-state"
             printf '{"state":"%s","head":"%s"}\n' "$B" "$HEAD"
           output_format:
