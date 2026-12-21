@@ -86,11 +86,24 @@ From the repo root:
 
 ```bash
 archon workflow run --workflow shape --project <project key> --item idea-<slug> \
-  --input-file idea=<record path> --input linear_team=<KEY> --json
+  --input idea=<record path> --input linear_team=<KEY> --json
 ```
+
+Pass the record's **path** (`--input`), never its content (`--input-file`): every step of
+shape reads the file again, so a decision the user changes during the run reaches every step
+that has not run yet. To change a decision mid-run, edit the record; do not start a second run.
 
 `--json` returns once the run is admitted; it does not follow the run. Pass
 `--input mode=draft` when the user wants to see the draft before anything is filed.
+
+When an existing ticket already covers the idea, shape rewrites that ticket instead of
+creating one (outcome `updated`) and saves its old description as `before.md` in the run's
+artifacts. Never edit that ticket by hand while a shape run on it is open.
+
+If a run fails in shape itself and the workflow is then fixed, do not `archon workflow
+resume` it: a resumed run keeps the workflow as it was when the run started. Start a new run
+on the same item with `--input prior=<the failed run's artifacts>/shape/research.md`, so the
+research is reused, not repeated.
 
 Tell the user, in one or two lines: the run id, and that shape will either file the ticket
 in Backlog (or the design-review state for a new screen) or come back with questions.
@@ -108,8 +121,9 @@ archon workflow attention --watch --json
   and recommendation. Answer only with the user's choice:
   `archon workflow answer --ref <ref> --choose <option-id>` (or `--text "<their words>"` for
   `other`). Answering the last question starts shape again with every decision so far.
-- When the run ends: one push and one line: the ticket id and URL (`filed`), the existing
-  ticket that covers it (`duplicate`), or the draft path (`drafted`). For `not-ready`, read
+- When the run ends: one push and one line: the ticket id and URL (`filed`), the ticket it
+  rewrote and where its old description is (`updated`), the existing ticket that covers it
+  (`duplicate`), or the draft path (`drafted`). For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
 - Stop the watcher when no shape run you started is still open.

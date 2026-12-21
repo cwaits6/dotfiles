@@ -17,7 +17,10 @@ mutates_checkout: false
 inputs:
   idea:
     default: ""
-    description: The idea as text, or the path of a decision record file. Empty means the run's message.
+    description: >-
+      The idea as text, or the path of a decision record file. Pass the path, not the file's
+      content: every step reads the file again, so an edit made during the run reaches the
+      steps after it. Empty means the run's message.
   mode:
     default: file
     description: "file: create the ticket in Linear. draft: write it to the artifacts only."
@@ -28,7 +31,7 @@ inputs:
     default: ""
     description: The research file an earlier run on this idea wrote. Bindings fill it.
 
-returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [filed, duplicate, drafted] }
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [filed, updated, duplicate, drafted] }
 
 nodes:
   - id: preflight
@@ -47,7 +50,8 @@ nodes:
       You prepare one ticket for the Linear team "$INPUTS.linear_team". Do not edit code,
       commit, or create anything in Linear.
 
-      THE IDEA. If this value is a path to an existing file, read the file. Text that starts
+      THE IDEA. If this value is a path to an existing file, read the file. The maintainer may
+      edit it while the run goes on; the file as it is now is the truth. Text that starts
       with "# Decision record" comes from a design session with the maintainer: its decisions
       are made, and its open questions are the only questions left. The idea:
       $INPUTS.idea
@@ -82,7 +86,13 @@ nodes:
          and Related (ticket ids, with why), and Split (whether this is more than one ticket).
 
       Then decide:
-      - duplicate_of: the id of an existing open or done ticket that already does this, else "".
+      - duplicate_of: the id of an existing open or done ticket that already does this, and
+        needs no change, else "".
+      - update_of: the id of an open ticket that is not started (Backlog, Triage, Todo or a
+        design-review state) and covers the same feature, but must change to fit this idea or
+        its decisions, else "". The run then rewrites that ticket instead of creating one.
+        Never name a started, done or canceled ticket: a change to one is a new ticket that
+        relates to it.
       - size: "small" when the change is one area, adds no new concept and needs no product
         decision; otherwise "large".
       - Leave an ask for each product decision the ticket needs that the idea, the decision
@@ -98,15 +108,16 @@ nodes:
       properties:
         size: { type: string, enum: [small, large] }
         duplicate_of: { type: string }
+        update_of: { type: string }
         title_hint: { type: string }
         why: { type: string }
-      required: [size, duplicate_of, title_hint, why]
+      required: [size, duplicate_of, update_of, title_hint, why]
 
   - id: gate
     depends_on: [research]
     script: |
       const r = $research.output;
-      const route = r.duplicate_of ? "duplicate" : (r.asks?.length ? "ask" : "draft");
+      const route = r.duplicate_of && !r.update_of ? "duplicate" : (r.asks?.length ? "ask" : "draft");
       console.log(JSON.stringify({ route }));
     runtime: bun
     output_format:
@@ -132,8 +143,18 @@ nodes:
             Read first, and follow exactly: the ticket template and writing rules in
             $INPUTS.ticket_rules, the product words in $INPUTS.vocabulary (skip a file that does
             not exist), and the research in $ARTIFACTS_DIR/shape/research.md.
+            The idea, or the path of its decision record (read the file again now; it may have
+            changed since research, and where it differs from research.md, the file wins):
+            $INPUTS.idea
             Decisions made (JSON; each goes into the ticket's Decisions section with its date):
             $INPUTS.decisions
+            This run updates an existing ticket when this is an id, and creates one when it is
+            empty: $research.output.update_of
+            When it is an id, read that ticket with
+            `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>` and write its whole new
+            description: keep what is still true, change what the idea and its decisions change,
+            and add the Decisions entries with their dates. Do not drop a fact silently; when one
+            no longer holds, the Decisions entry says what replaced it.
 
             Findings from the previous review round (empty on the first round; when present,
             this round's job is to resolve every one of them in the existing draft):
@@ -154,8 +175,11 @@ nodes:
 
             Write $ARTIFACTS_DIR/shape/ticket.json:
             {"title": "...", "labels": ["<Type>", "<Surface>", ...], "project": "<name or null>",
-             "state": "<team state>", "priority": 0, "blocked_by": ["<ID>"], "related": ["<ID>"]}
-            Labels, project and state must exist in the team (research.md lists them).
+             "state": "<team state>", "priority": 0, "blocked_by": ["<ID>"], "related": ["<ID>"],
+             "update": "<the id being updated, or empty>", "remove_labels": ["<label>"]}
+            Labels, project and state must exist in the team (research.md lists them). When
+            updating, "labels" is the full new label set, "remove_labels" lists the ticket's
+            labels to drop, and "state" is empty unless the state must change.
           output_format:
             type: object
             properties:
@@ -185,7 +209,11 @@ nodes:
 
             Read: $ARTIFACTS_DIR/shape/ticket.md, $ARTIFACTS_DIR/shape/ticket.json, the research
             in $ARTIFACTS_DIR/shape/research.md, the ticket rules in $INPUTS.ticket_rules, and
-            the product words in $INPUTS.vocabulary (skip a file that does not exist).
+            the product words in $INPUTS.vocabulary (skip a file that does not exist), and the
+            idea or the decision record at this path, read now: $INPUTS.idea
+            When ticket.json names a ticket to update, read it with
+            `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>`: a fact it holds that the draft
+            drops, with no Decisions entry saying why, is a finding.
             The deterministic lint said: $lint.output
 
             Judge:
@@ -198,8 +226,8 @@ nodes:
                above Agent notes.
             4. Rules: the template's sections and order, the writing rules, the vocabulary, no
                fact written twice, no run coordination, labels and state from the team.
-            5. Decisions: every decision in this list appears in the ticket with its date, and
-               nothing contradicts it: $INPUTS.decisions
+            5. Decisions: every decision in this list and in the decision record appears in the
+               ticket with its date, and nothing contradicts it: $INPUTS.decisions
 
             Every lint error is a finding. Every lint warning is a finding unless the rules
             allow it. Style preferences beyond the rules are not findings.
@@ -240,6 +268,7 @@ nodes:
       let stage, why;
       if (route === "duplicate") { stage = "duplicate"; why = `Already covered by ${r.duplicate_of}.`; }
       else if (route === "ask") { stage = "asked"; why = `${r.asks.length} decision(s) needed before drafting.`; }
+      else if (filed && filed.updated) { stage = "updated"; why = `Updated ${filed.id}: ${filed.url}. The old description is in ${dir}/before.md.`; }
       else if (filed) { stage = "filed"; why = `Created ${filed.id}: ${filed.url}`; }
       else if (passed && mode !== "file") { stage = "drafted"; why = `Draft passed review: ${dir}/ticket.md`; }
       else { stage = "not-ready"; why = `The draft did not pass review in 3 rounds. Read ${dir}/ticket.md and the last findings.`; }
@@ -253,7 +282,7 @@ nodes:
     output_format:
       type: object
       properties:
-        stage: { type: string, enum: [asked, duplicate, filed, drafted, not-ready] }
+        stage: { type: string, enum: [asked, duplicate, filed, updated, drafted, not-ready] }
         why: { type: string }
         research: { type: string }
         ticket: { type: string }

@@ -147,6 +147,75 @@ export async function searchIssues(term: string, opts: { team?: string; limit?: 
   }));
 }
 
+export type IssueUpdate = {
+  id: string;
+  team: string;
+  title: string;
+  description: string;
+  state?: string;
+  labels?: string[];
+  removeLabels?: string[];
+  project?: string | null;
+  blockedBy?: string[];
+  related?: string[];
+};
+
+// Rewrite an existing ticket. Returns its description from before the change.
+export async function updateIssue(u: IssueUpdate) {
+  const t = await team(u.team);
+  const cur = await gql(
+    `query($id: String!) { issue(id: $id) { id identifier url description labels(first: 50) { nodes { id name } } } }`,
+    { id: u.id },
+  );
+  const issue = cur.issue;
+  const byName = (name: string) => {
+    const l = t.labels.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!l) throw new Error(`Linear: unknown label ${name}`);
+    return l.id;
+  };
+  const drop = new Set((u.removeLabels ?? []).map((n) => n.toLowerCase()));
+  const keep = issue.labels.nodes.filter((l: any) => !drop.has(l.name.toLowerCase())).map((l: any) => l.id);
+  const input: any = {
+    title: u.title,
+    description: u.description,
+    labelIds: [...new Set([...keep, ...(u.labels ?? []).map(byName)])],
+  };
+  if (u.state) {
+    const s = t.states.find((x) => x.name.toLowerCase() === u.state!.toLowerCase());
+    if (!s) throw new Error(`Linear: team ${t.key} has no state "${u.state}"`);
+    input.stateId = s.id;
+  }
+  if (u.project) {
+    const p = t.projects.find((x) => x.name.toLowerCase() === u.project!.toLowerCase());
+    if (!p) throw new Error(`Linear: team ${t.key} has no open project "${u.project}"`);
+    input.projectId = p.id;
+  }
+  await gql(`mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }`, {
+    id: issue.id,
+    input,
+  });
+  await relateAll(issue.id, u.blockedBy ?? [], u.related ?? []);
+  return { id: issue.identifier, url: issue.url, before: issue.description ?? "" };
+}
+
+async function relateAll(issueId: string, blockedBy: string[], related: string[]) {
+  const relate = async (other: string, type: "blocks" | "related", otherBlocksThis: boolean) => {
+    const o = await gql(`query($id: String!) { issue(id: $id) { id } }`, { id: other });
+    const rel = otherBlocksThis
+      ? { issueId: o.issue.id, relatedIssueId: issueId, type }
+      : { issueId, relatedIssueId: o.issue.id, type };
+    try {
+      await gql(`mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
+        input: rel,
+      });
+    } catch (e) {
+      if (!/already exists|duplicate/i.test(String(e))) throw e;
+    }
+  };
+  for (const b of blockedBy) await relate(b, "blocks", true);
+  for (const r of related) await relate(r, "related", false);
+}
+
 export type NewIssue = {
   team: string;
   title: string;
@@ -192,16 +261,6 @@ export async function createIssue(n: NewIssue) {
     { input },
   );
   const issue = d.issueCreate.issue;
-  const relate = async (other: string, type: "blocks" | "related", otherBlocksThis: boolean) => {
-    const o = await gql(`query($id: String!) { issue(id: $id) { id } }`, { id: other });
-    const rel = otherBlocksThis
-      ? { issueId: o.issue.id, relatedIssueId: issue.id, type }
-      : { issueId: issue.id, relatedIssueId: o.issue.id, type };
-    await gql(`mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
-      input: rel,
-    });
-  };
-  for (const b of n.blockedBy ?? []) await relate(b, "blocks", true);
-  for (const r of n.related ?? []) await relate(r, "related", false);
+  await relateAll(issue.id, n.blockedBy ?? [], n.related ?? []);
   return { id: issue.identifier, url: issue.url };
 }
