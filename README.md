@@ -87,7 +87,7 @@ Set up once per repo:
 ```bash
 # .archon/packs/pipeline.yaml in the repo (or pass --input linear_team=<KEY> per run)
 #   settings:
-#     linear_team: T42
+#     linear_team: <KEY>
 archon pack bindings pipeline --repo github.com/<owner>/<repo> \
   --run-as "$(archon trigger whoami --json | jq -r .runAsUserId)" --apply
 ```

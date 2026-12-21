@@ -62,7 +62,7 @@ Project: <project key> · Linear team: <KEY> · Date: <YYYY-MM-DD> · Route: <di
 <what the user wants, in their words, one paragraph>
 
 ## Who
-<member | leader | church admin | operator, or the project's equivalents, and where>
+<the people this is for, in the project's own words for its roles, and where>
 
 ## Decisions
 - <YYYY-MM-DD>: <one decision per line>

@@ -4,7 +4,7 @@ groups: [flows]
 
 inputs:
   linear_team:
-    description: The Linear team key the project's tickets live in, such as T42. Every flow needs it.
+    description: The Linear team key the project's tickets live in, such as ENG. Every flow needs it.
     section: Linear
     default: ""
   ticket_rules:

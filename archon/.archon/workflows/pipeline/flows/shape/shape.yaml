@@ -74,9 +74,10 @@ nodes:
            idea or one it relates to. `... get <ID>` reads one in full.
       3. Read the code as it is on this checkout. Find every fact the ticket needs: the routes
          and screens involved, the exact file paths, existing functions and components to
-         reuse, the current copy on screen, the tests that cover the area (unit, pgTAP suites,
-         e2e specs, phone flow groups), the docs pages that describe it, and whether the
-         change needs a database migration or touches a tenancy boundary.
+         reuse, the current copy on screen, the tests that cover the area (unit, database,
+         end-to-end, and app tests, whatever the repo has), the docs pages that describe it,
+         and whether the change needs a database migration or touches a boundary the repo's
+         agent instructions protect, such as access control or data isolation.
       4. Write $ARTIFACTS_DIR/shape/research.md (mkdir -p). Give it one heading per ticket
          section in $INPUTS.ticket_rules, with the facts for that section, and these extra
          headings: Labels (Type, Surface and Risk labels, from the team's label list),
@@ -306,8 +307,9 @@ nodes:
       4. The exact copy, word for word, from the ticket's Copy section.
       5. Sample data: invented names and details only, never a real person. Use enough
          rows to show the longest case.
-      6. The frames: phone at 390 wide, web at 1280 wide, and the iPhone app's native look
-         when the ticket covers the phone. For a printed page, also the page at Letter size.
+      6. The frames: the ones $INPUTS.design_doc names. If it names none, phone at 390 wide and
+         web at 1280 wide, plus each native app's own look when the ticket covers one. For a
+         printed page, also the page at the paper size the ticket names.
       7. What to leave out: everything in the ticket's Out of scope.
       8. The choices to confirm: every decision in the ticket that ends "Confirm in design
          review.", stated as a choice to show side by side with its default.
@@ -330,8 +332,20 @@ nodes:
         url: { type: string }
       required: [id, url]
 
+  - id: verify
+    depends_on: [file]
+    script: ticket-verify
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        ok: { type: boolean }
+        problems: { type: array, items: { type: string } }
+      required: [ok, problems]
+
   - id: result
-    depends_on: [research, gate, rounds, polish, design-prompt, file]
+    depends_on: [research, gate, rounds, polish, design-prompt, file, verify]
     trigger_rule: none_failed_min_one_success
     script: |
       const fs = require("node:fs");
@@ -342,10 +356,15 @@ nodes:
       const mode = process.env.INPUTS_MODE || "file";
       const filed = read("filed.json") ? JSON.parse(read("filed.json")) : null;
       const passed = read("verdict") === "pass";
+      const verify = read("verify.json") ? JSON.parse(read("verify.json")) : null;
+      const unverified = filed && (!verify || !verify.ok)
+        ? ` Linear does not match the draft: ${verify ? verify.problems.join("; ") : "the check did not run"}.`
+        : "";
       const design = read("design-prompt.md") ? (filed ? " Needs a Claude Design mockup: the prompt is a comment on the ticket." : ` Needs a Claude Design mockup: the prompt is ${dir}/design-prompt.md.`) : "";
       let stage, why;
       if (route === "duplicate") { stage = "duplicate"; why = `Already covered by ${r.duplicate_of}.`; }
       else if (route === "ask") { stage = "asked"; why = `${r.asks.length} decision(s) needed before drafting.`; }
+      else if (unverified) { stage = "unverified"; why = `${filed.updated ? "Updated" : "Created"} ${filed.id}: ${filed.url}.${unverified}`; }
       else if (filed && filed.updated) { stage = "updated"; why = `Updated ${filed.id}: ${filed.url}. The old description is in ${dir}/before.md.${design}`; }
       else if (filed) { stage = "filed"; why = `Created ${filed.id}: ${filed.url}.${design}`; }
       else if (passed && mode !== "file") { stage = "drafted"; why = `Draft passed review: ${dir}/ticket.md.${design}`; }
@@ -360,7 +379,7 @@ nodes:
     output_format:
       type: object
       properties:
-        stage: { type: string, enum: [asked, duplicate, filed, updated, drafted, not-ready] }
+        stage: { type: string, enum: [asked, duplicate, filed, updated, unverified, drafted, not-ready] }
         why: { type: string }
         research: { type: string }
         ticket: { type: string }

@@ -226,6 +226,14 @@ export async function addComment(identifier: string, body: string) {
   });
 }
 
+export async function listComments(identifier: string) {
+  const d = await gql(
+    `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { body parent { id } } } } }`,
+    { id: identifier },
+  );
+  return d.issue.comments.nodes.map((c: any) => ({ body: c.body as string, reply: !!c.parent }));
+}
+
 export type NewIssue = {
   team: string;
   title: string;
