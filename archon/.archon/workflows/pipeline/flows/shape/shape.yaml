@@ -96,8 +96,10 @@ nodes:
       - size: "small" when the change is one area, adds no new concept and needs no product
         decision; otherwise "large".
       - Leave an ask for each product decision the ticket needs that the idea, the decision
-        record and the decisions above do not make: behavior, copy, scope, who may do what.
-        Give options and your recommendation. Do not ask what the code, the rules or Linear
+        record and the decisions above do not make: behavior, scope, who may do what.
+        Give options and your recommendation. Never ask about copy: when the ticket changes a
+        screen, propose every string in research.md, and the draft puts each one in the Copy
+        section marked "Confirm in design review". The maintainer settles wording in the mockup. Do not ask what the code, the rules or Linear
         answer. Do not ask about implementation; decide it and say why in research.md.
       - When size is "large", the idea is not a decision record, and more than two product
         decisions are open, leave one ask instead: whether to hold a design session first
