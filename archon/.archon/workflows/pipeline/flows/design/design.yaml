@@ -141,7 +141,7 @@ nodes:
       const g = $gather.output;
       let route = g.route;
       if (route === "merge") {
-        const m = $merge.output;
+        const m = [$merge.output][0] || {};
         route = m.asks && m.asks.length ? "ask" : (m.apply && m.apply.length ? "apply" : "check");
       }
       console.log(JSON.stringify({ route }));
@@ -216,8 +216,8 @@ nodes:
       const dir = `${process.env.ARTIFACTS_DIR}/design`;
       const read = (f) => { try { return fs.readFileSync(`${dir}/${f}`, "utf8").trim(); } catch { return ""; } };
       const g = $gather.output;
-      const route = ($gate.output).route;
-      const m = ["ask", "apply", "check"].includes(route) ? ($merge.output) : null;
+      const route = ([$gate.output][0] || {}).route;
+      const m = ["ask", "apply", "check"].includes(route) ? ([$merge.output][0] || {}) : null;
       const published = read("published.json") ? JSON.parse(read("published.json")) : null;
       const applied = read("applied.json") ? JSON.parse(read("applied.json")) : null;
       const parts = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^design-prompt(-\d+)?\.md$/.test(f)) : [];
