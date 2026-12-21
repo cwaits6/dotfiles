@@ -1,0 +1,213 @@
+// Linear GraphQL client shared by the pipeline pack's scripts and its agents' CLI.
+// The key comes from LINEAR_API_KEY, else the macOS Keychain item
+// "archon-linear-api-key", so it never sits in a file Archon copies into a run.
+
+const ENDPOINT = "https://api.linear.app/graphql";
+
+function readKey(): string {
+  const fromEnv = process.env.LINEAR_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  const r = Bun.spawnSync(["security", "find-generic-password", "-s", "archon-linear-api-key", "-w"]);
+  const key = r.stdout.toString().trim();
+  if (r.exitCode !== 0 || !key) {
+    throw new Error(
+      "No Linear API key. Store one with: security add-generic-password -a \"$USER\" -s archon-linear-api-key -w",
+    );
+  }
+  return key;
+}
+
+let cachedKey: string | undefined;
+
+export async function gql<T = any>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  cachedKey ??= readKey();
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: cachedKey },
+      body: JSON.stringify({ query, variables }),
+    });
+    const body: any = await res.json().catch(() => ({}));
+    const limited =
+      res.status === 429 || body?.errors?.some((e: any) => e?.extensions?.code === "RATELIMITED");
+    if (limited && attempt < 3) {
+      const wait = Number(res.headers.get("retry-after") ?? "30");
+      await Bun.sleep(Math.min(Math.max(wait, 1), 120) * 1000);
+      continue;
+    }
+    if (!res.ok || body.errors) {
+      const msg = body?.errors?.map((e: any) => e.message).join("; ") || `HTTP ${res.status}`;
+      throw new Error(`Linear: ${msg}`);
+    }
+    return body.data as T;
+  }
+}
+
+export type TeamInfo = {
+  id: string;
+  key: string;
+  name: string;
+  states: { id: string; name: string; type: string }[];
+  labels: { id: string; name: string; group: string | null }[];
+  projects: { id: string; name: string; state: string }[];
+};
+
+export async function team(key: string): Promise<TeamInfo> {
+  const d = await gql(
+    `query($key: String!) {
+      teams(filter: { key: { eq: $key } }, first: 1) { nodes {
+        id key name
+        states(first: 50) { nodes { id name type } }
+        labels(first: 250) { nodes { id name parent { name } } }
+        projects(first: 100, filter: { state: { nin: ["completed", "canceled"] } }) { nodes { id name state } }
+      } }
+      issueLabels(first: 250, filter: { team: { null: true } }) { nodes { id name parent { name } } }
+    }`,
+    { key },
+  );
+  const t = d.teams.nodes[0];
+  if (!t) throw new Error(`Linear: no team with key ${key}`);
+  const label = (l: any) => ({ id: l.id, name: l.name, group: l.parent?.name ?? null });
+  return {
+    id: t.id,
+    key: t.key,
+    name: t.name,
+    states: t.states.nodes,
+    labels: [...t.labels.nodes.map(label), ...d.issueLabels.nodes.map(label)],
+    projects: t.projects.nodes,
+  };
+}
+
+const ISSUE_FIELDS = `
+  id identifier title url priority description
+  state { name type }
+  labels(first: 50) { nodes { name } }
+  project { name }
+  assignee { name }
+  attachments(first: 20) { nodes { title url } }
+  relations(first: 50) { nodes { type relatedIssue { identifier title state { name type } } } }
+  inverseRelations(first: 50) { nodes { type issue { identifier title state { name type } } } }
+`;
+
+function shapeIssue(i: any) {
+  const blockedBy = [
+    ...i.inverseRelations.nodes.filter((r: any) => r.type === "blocks").map((r: any) => r.issue),
+  ];
+  const blocks = i.relations.nodes.filter((r: any) => r.type === "blocks").map((r: any) => r.relatedIssue);
+  const related = [
+    ...i.relations.nodes.filter((r: any) => r.type === "related").map((r: any) => r.relatedIssue),
+    ...i.inverseRelations.nodes.filter((r: any) => r.type === "related").map((r: any) => r.issue),
+  ];
+  const brief = (x: any) => ({ id: x.identifier, title: x.title, state: x.state.name, stateType: x.state.type });
+  return {
+    id: i.identifier,
+    title: i.title,
+    url: i.url,
+    state: i.state.name,
+    stateType: i.state.type,
+    priority: i.priority,
+    labels: i.labels.nodes.map((l: any) => l.name),
+    project: i.project?.name ?? null,
+    assignee: i.assignee?.name ?? null,
+    links: i.attachments.nodes,
+    blockedBy: blockedBy.map(brief),
+    blocks: blocks.map(brief),
+    related: related.map(brief),
+    description: i.description ?? "",
+  };
+}
+
+export async function getIssue(identifier: string) {
+  const d = await gql(`query($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`, { id: identifier });
+  return shapeIssue(d.issue);
+}
+
+export async function listIssues(opts: { team: string; state?: string; label?: string; limit?: number }) {
+  const filter: any = { team: { key: { eq: opts.team } } };
+  if (opts.state) filter.state = { name: { eq: opts.state } };
+  if (opts.label) filter.labels = { name: { eq: opts.label } };
+  const d = await gql(
+    `query($filter: IssueFilter, $first: Int) { issues(filter: $filter, first: $first, orderBy: updatedAt) { nodes { ${ISSUE_FIELDS} } } }`,
+    { filter, first: opts.limit ?? 50 },
+  );
+  return d.issues.nodes.map(shapeIssue);
+}
+
+export async function searchIssues(term: string, opts: { team?: string; limit?: number }) {
+  const filter = opts.team ? { team: { key: { eq: opts.team } } } : undefined;
+  const d = await gql(
+    `query($term: String!, $filter: IssueFilter, $first: Int) {
+      searchIssues(term: $term, filter: $filter, first: $first, includeArchived: false) {
+        nodes { identifier title url state { name type } labels(first: 10) { nodes { name } } }
+      }
+    }`,
+    { term, filter, first: opts.limit ?? 15 },
+  );
+  return d.searchIssues.nodes.map((i: any) => ({
+    id: i.identifier,
+    title: i.title,
+    url: i.url,
+    state: i.state.name,
+    stateType: i.state.type,
+    labels: i.labels.nodes.map((l: any) => l.name),
+  }));
+}
+
+export type NewIssue = {
+  team: string;
+  title: string;
+  description: string;
+  state?: string;
+  labels?: string[];
+  project?: string | null;
+  priority?: number;
+  assignToMe?: boolean;
+  blockedBy?: string[];
+  related?: string[];
+};
+
+export async function createIssue(n: NewIssue) {
+  const t = await team(n.team);
+  const input: any = { teamId: t.id, title: n.title, description: n.description };
+  if (n.state) {
+    const s = t.states.find((x) => x.name.toLowerCase() === n.state!.toLowerCase());
+    if (!s) throw new Error(`Linear: team ${t.key} has no state "${n.state}"`);
+    input.stateId = s.id;
+  }
+  if (n.labels?.length) {
+    const missing: string[] = [];
+    input.labelIds = n.labels.map((name) => {
+      const l = t.labels.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (!l) missing.push(name);
+      return l?.id;
+    });
+    if (missing.length) throw new Error(`Linear: unknown labels ${missing.join(", ")}`);
+  }
+  if (n.project) {
+    const p = t.projects.find((x) => x.name.toLowerCase() === n.project!.toLowerCase());
+    if (!p) throw new Error(`Linear: team ${t.key} has no open project "${n.project}"`);
+    input.projectId = p.id;
+  }
+  if (typeof n.priority === "number") input.priority = n.priority;
+  if (n.assignToMe !== false) {
+    const me = await gql(`{ viewer { id } }`);
+    input.assigneeId = me.viewer.id;
+  }
+  const d = await gql(
+    `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }`,
+    { input },
+  );
+  const issue = d.issueCreate.issue;
+  const relate = async (other: string, type: "blocks" | "related", otherBlocksThis: boolean) => {
+    const o = await gql(`query($id: String!) { issue(id: $id) { id } }`, { id: other });
+    const rel = otherBlocksThis
+      ? { issueId: o.issue.id, relatedIssueId: issue.id, type }
+      : { issueId: issue.id, relatedIssueId: o.issue.id, type };
+    await gql(`mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
+      input: rel,
+    });
+  };
+  for (const b of n.blockedBy ?? []) await relate(b, "blocks", true);
+  for (const r of n.related ?? []) await relate(r, "related", false);
+  return { id: issue.identifier, url: issue.url };
+}

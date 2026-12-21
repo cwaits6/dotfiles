@@ -1,0 +1,48 @@
+# The pipeline pack: idea → Linear ticket (shape) and, later, ticket → merged PR
+# (deliver). A project sets its values in .archon/packs/pipeline.yaml.
+groups: [flows]
+
+inputs:
+  linear_team:
+    description: The Linear team key the project's tickets live in, such as T42. Every flow needs it.
+    section: Linear
+    default: ""
+  ticket_rules:
+    description: The repo file that defines the ticket template and writing rules.
+    section: Tickets
+    default: docs/contributing/issues-and-prs.md
+  vocabulary:
+    description: The repo file that defines the product's words. Empty when the project has none.
+    section: Tickets
+    default: CONTEXT.md
+  sections:
+    type: list
+    description: The ticket's sections, in order.
+    section: Tickets
+    default: Problem,Who,Proposal,Decisions,Copy,Acceptance,Out of scope,Constraints,References,Agent notes
+  required_sections:
+    type: list
+    description: Sections every ticket has.
+    section: Tickets
+    default: Problem,Who,Proposal,Acceptance
+  max_sentence_words:
+    description: The longest sentence the ticket lint accepts outside the Copy section.
+    section: Tickets
+    default: "25"
+
+bindings:
+  # Answers to shape's questions start shape again on the same idea, with every
+  # decision made so far and the research the asking run already did.
+  shape-after-answers:
+    workflow: shape
+    resource: shape
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: shape
+      settled: answered
+    inputs:
+      idea: { input: idea }
+      mode: { input: mode }
+      decisions: { item: answers }
+      prior: { result: /research }

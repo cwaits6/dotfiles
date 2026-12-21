@@ -60,6 +60,32 @@ reviews:
 
 Without it, CodeRabbit reviews the PR the first time it is marked ready.
 
+### The `pipeline` pack
+
+`archon/.archon/workflows/pipeline/` turns an idea into a Linear ticket (`shape`). The
+`/idea` Claude skill (`claude/.claude/skills/idea/`) is its front door: it sizes the idea,
+runs a thinking session when one is needed, writes a decision record to
+`~/.archon/ideas/`, and starts `shape`.
+
+Set up once per Mac:
+
+```bash
+# A Linear personal API key, kept in the Keychain (never in a file)
+security add-generic-password -a "$USER" -s archon-linear-api-key -w
+```
+
+Set up once per repo:
+
+```bash
+# .archon/packs/pipeline.yaml in the repo (or pass --input linear_team=<KEY> per run)
+#   settings:
+#     linear_team: T42
+archon pack bindings pipeline --repo github.com/<owner>/<repo> \
+  --run-as "$(archon trigger whoami --json | jq -r .runAsUserId)" --apply
+```
+
+The binding starts `shape` again when its questions are answered.
+
 ## Herdr
 
 After stowing `herdr` and `zsh`, run `herdr-sync` (alias `hu` in new shells)
