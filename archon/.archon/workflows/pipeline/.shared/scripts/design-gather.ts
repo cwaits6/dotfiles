@@ -3,11 +3,11 @@
 // until the last ticket settles. The route says why a run stops:
 //   nothing  the ticket that ended is not in the review state, or nothing is in scope
 //   waiting  another ticket of the scope still has a shape run open or a question
-//   single   fewer than two tickets in scope need a mockup; each keeps its own prompt
 //   current  the posted prompt is newer than every ticket, and no answers wait to apply
-//   merge    collect the tickets and their prompts for the merge
+//   merge    collect the tickets for the merge
+// A ticket in no project is its own scope; its prompt goes on the ticket as a comment.
 import { execFileSync } from "node:child_process";
-import { issuesInScope, listComments, projectDocument } from "../linear.ts";
+import { getIssue, issuesInScope, listComments, projectDocument } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/design`;
 const env = (k: string) => process.env[k]?.trim() ?? "";
@@ -18,8 +18,9 @@ const state = env("INPUTS_REVIEW_STATE");
 const ticket = env("INPUTS_TICKET");
 let decisions: unknown[] = [];
 try { decisions = JSON.parse(env("INPUTS_DECISIONS") || "[]"); } catch {}
-const scope = milestone ? `${project} / ${milestone}` : project;
-const title = `Design prompt: ${milestone || project}`;
+const scope = project ? (milestone ? `${project} / ${milestone}` : project) : ticket;
+const title = `Design prompt: ${milestone || project || ticket}`;
+const MARK = "**Claude Design prompt.**";
 
 // Archon's project for this checkout: design-apply starts shape runs in it, and the
 // waiting check reads the shape runs of the scope's tickets.
@@ -40,16 +41,16 @@ try {
 } catch {}
 
 const done = async (route: string, why: string, extra: object = {}) => {
-  const out = JSON.stringify({ route, why, scope, title, count: 0, without_prompt: [], project_key: key, ...extra });
+  const out = JSON.stringify({ route, why, scope, title, count: 0, tickets: [], project_key: key, ...extra });
   await Bun.write(`${dir}/gather.json`, out);
   console.log(out);
   process.exit(0);
 };
 
 if (!team || !state) await done("nothing", "The pack settings linear_team and review_state are needed.");
-if (!project) await done("nothing", "The ticket that ended belongs to no project.");
+if (!project && !ticket) await done("nothing", "Name a project, or the ticket to design.");
 
-const all = await issuesInScope({ team, project, milestone });
+const all = project ? await issuesInScope({ team, project, milestone }) : [await getIssue(ticket)];
 const inReview = all.filter((i) => i.state.toLowerCase() === state.toLowerCase());
 if (ticket && !inReview.some((i) => i.id === ticket)) await done("nothing", `${ticket} is not in ${state}.`);
 if (!inReview.length) await done("nothing", `No ticket in ${scope} is in ${state}.`);
@@ -69,23 +70,17 @@ if (home) {
   }
 }
 
-if (inReview.length < 2) await done("single", `Only ${inReview[0].id} in ${scope} needs a mockup; its own prompt is on the ticket.`);
-
-const doc = await projectDocument(project, title).catch(() => null);
+// The posted prompt is current when it is newer than every ticket in scope.
+const posted = project
+  ? await projectDocument(project, title).catch(() => null)
+  : (await listComments(ticket)).filter((c) => !c.reply && c.body.startsWith(MARK)).map((c) => ({ url: inReview[0].url, updatedAt: c.updated })).pop() ?? null;
 const newest = inReview.map((i) => i.updatedAt).sort().pop() ?? "";
-if (doc && doc.updatedAt > newest && !decisions.length) await done("current", `${title} is newer than every ticket: ${doc.url}`);
+if (posted && posted.updatedAt > newest && !decisions.length) await done("current", `${title} is newer than every ticket: ${posted.url}`);
 
-const MARK = "**Claude Design prompt.**";
 const tickets: any[] = [];
 for (const i of inReview) {
-  const c = (await listComments(i.id)).filter((c) => !c.reply && c.body.startsWith(MARK)).pop();
-  const prompt = c ? c.body.replace(/^[\s\S]*?\n---\n/, "").trim() : "";
   await Bun.write(`${dir}/tickets/${i.id}.md`, `# ${i.id}: ${i.title}\n\n${i.description}`);
-  if (prompt) await Bun.write(`${dir}/prompts/${i.id}.md`, prompt);
-  tickets.push({ id: i.id, title: i.title, url: i.url, prompt: !!prompt });
+  tickets.push({ id: i.id, title: i.title, url: i.url });
 }
 await Bun.write(`${dir}/tickets.json`, JSON.stringify(tickets, null, 2));
-await done("merge", `${tickets.length} tickets in ${scope} need one mockup.`, {
-  count: tickets.length,
-  without_prompt: tickets.filter((t) => !t.prompt).map((t) => t.id),
-});
+await done("merge", `${tickets.length} ticket(s) in ${scope} need one mockup.`, { count: tickets.length, tickets: tickets.map((t) => t.id) });

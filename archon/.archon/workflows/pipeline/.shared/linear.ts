@@ -232,11 +232,11 @@ export async function addComment(identifier: string, body: string) {
 
 export async function listComments(identifier: string) {
   const d = await gql(
-    `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body createdAt parent { id } } } } }`,
+    `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body createdAt updatedAt parent { id } } } } }`,
     { id: identifier },
   );
   return d.issue.comments.nodes
-    .map((c: any) => ({ id: c.id as string, body: c.body as string, reply: !!c.parent, at: c.createdAt as string }))
+    .map((c: any) => ({ id: c.id as string, body: c.body as string, reply: !!c.parent, at: c.createdAt as string, updated: c.updatedAt as string }))
     .sort((x: any, y: any) => x.at.localeCompare(y.at));
 }
 
@@ -251,6 +251,12 @@ export async function upsertMarkedComment(identifier: string, mark: string, body
   });
   for (const extra of mine.slice(1)) {
     await gql(`mutation($id: String!) { commentDelete(id: $id) { success } }`, { id: extra.id });
+  }
+}
+
+export async function deleteMarkedComments(identifier: string, mark: string) {
+  for (const c of (await listComments(identifier)).filter((c) => !c.reply && c.body.startsWith(mark))) {
+    await gql(`mutation($id: String!) { commentDelete(id: $id) { success } }`, { id: c.id });
   }
 }
 

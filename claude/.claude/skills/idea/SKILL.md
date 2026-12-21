@@ -131,9 +131,8 @@ archon workflow attention --watch --json
   rewrote and where its old description is (`updated`), the existing ticket that covers it
   (`duplicate`), or the draft path (`drafted`). For `unverified`, the ticket was written but
   Linear does not match the draft: the result lists each difference; fix it in Linear or
-  start shape again on the same item, and tell the user which. When the result says the ticket needs a Claude
-  Design mockup, add that to the push: "<title>: in <review state>, Claude Design prompt is on
-  the ticket". The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
+  start shape again on the same item, and tell the user which. A ticket in <review state> gets its design prompt from
+  the design flow (step 8), not from shape. The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
 - Stop the watcher when no shape run you started is still open.
@@ -183,8 +182,9 @@ may change before anyone builds them.
 Design runs by itself. Every shape run that ends `filed` or `updated` starts it on that
 ticket's milestone (or its project, when it has none). Its first step is a script with no
 model: it stops in seconds when the ticket is not in the review state, when another ticket
-of the milestone still has a shape run open or a question, when fewer than two tickets
-need a mockup, or when the posted prompt is newer than every ticket. So the last ticket of
+of the milestone still has a shape run open or a question, or when the posted prompt is
+newer than every ticket. Design is the only step that writes a design prompt, and its
+model runs once per milestone, after the last question. So the last ticket of
 a milestone to settle is the one that merges.
 
 The merge asks the user only for a rule the tickets leave open between them: behavior,
@@ -196,11 +196,10 @@ design again, which then publishes. The user is reached only for questions, and 
 final link.
 
 It posts the prompt as a document on the Linear project, "Design prompt: <milestone>",
-which nothing syncs to GitHub, and replaces that document's text on a later run. Past the
+which nothing syncs to GitHub, replaces that document's text on a later run, and removes
+any old per-ticket prompt comments. A ticket in no project gets its prompt as a comment. Past the
 `max_prompt_words` setting it splits the prompt into parts by screen group. When design
-ends `published`, tell the user the document's URL; they paste it into Claude Design. Each
-ticket keeps its own prompt comment for the build. `waiting`, `single`, `current` and
-`nothing` ends need no word to the user.
+ends `published`, tell the user the document's URL; they paste it into Claude Design. `waiting`, `current` and `nothing` ends need no word to the user.
 
 To run it by hand, for a milestone whose tickets did not come through shape:
 

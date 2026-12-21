@@ -1,11 +1,12 @@
 name: design
 description: |
-  Merge the design prompts of every ticket in one milestone (or one project) that
-  waits in the review state into one prompt for one mockup, so the screens the
-  tickets share are designed together: the design system, frames and one sample cast
-  stated once, screens grouped by where they appear, the places tickets meet drawn as
-  states, and one list of choices to confirm. Posts it as a document on the Linear
-  project; nothing syncs it to GitHub.
+  Write one design prompt for one mockup of every ticket in one milestone (or one
+  project, or one ticket in no project) that waits in the review state, so the screens
+  the tickets share are designed together: the design system, frames and one sample
+  cast stated once, screens grouped by where they appear, the places tickets meet drawn
+  as states, and one list of choices to confirm. Posts it as a document on the Linear
+  project (nothing syncs it to GitHub), or as a comment on a ticket in no project. This
+  is the only step that writes a design prompt.
 
   Starts by itself when a shape run files or updates a ticket (binding
   design-after-shape). A script decides first, with no model, whether there is work:
@@ -38,7 +39,7 @@ inputs:
     default: "[]"
     description: Answers to this flow's questions, as JSON. Bindings fill it.
 
-returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [published, applied, waiting, single, current, nothing, drafted] }
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [published, applied, waiting, current, nothing, drafted] }
 
 nodes:
   - id: gather
@@ -48,14 +49,14 @@ nodes:
     output_format:
       type: object
       properties:
-        route: { type: string, enum: [nothing, waiting, single, current, merge] }
+        route: { type: string, enum: [nothing, waiting, current, merge] }
         why: { type: string }
         scope: { type: string }
         title: { type: string }
         count: { type: number }
-        without_prompt: { type: array, items: { type: string } }
+        tickets: { type: array, items: { type: string } }
         project_key: { type: string }
-      required: [route, why, scope, title, count, without_prompt, project_key]
+      required: [route, why, scope, title, count, tickets, project_key]
 
   - id: merge
     depends_on: [gather]
@@ -66,12 +67,11 @@ nodes:
       You write one design prompt that the maintainer pastes into Claude Design to make one
       mockup for every ticket in "$gather.output.scope". Do not edit code, tickets or Linear.
 
-      Read every file in $ARTIFACTS_DIR/design/prompts/ (each ticket's own design prompt) and
-      $ARTIFACTS_DIR/design/tickets/ (each ticket's full text; its Decisions are final). Read
-      the design system in $INPUTS.design_doc and the product words in $INPUTS.vocabulary
-      (skip a setting that is empty or a file that does not exist), and the current screens
-      the tickets change, in the code. Tickets with no prompt of their own, covered from
-      their text: $gather.output.without_prompt
+      Read every ticket in $ARTIFACTS_DIR/design/tickets/ (its full text; its Decisions are
+      final), the design system in $INPUTS.design_doc and the product words in
+      $INPUTS.vocabulary (skip a setting that is empty or a file that does not exist), and
+      the current screens the tickets change, in the code. Name the existing screens they
+      sit beside and describe how those look, so the mockup matches.
 
       ANSWERS to this flow's earlier questions (JSON; final, never ask again):
       $INPUTS.decisions
@@ -149,7 +149,7 @@ nodes:
     output_format:
       type: object
       properties:
-        route: { type: string, enum: [nothing, waiting, single, current, ask, apply, check] }
+        route: { type: string, enum: [nothing, waiting, current, ask, apply, check] }
       required: [route]
 
   - id: apply
@@ -173,13 +173,12 @@ nodes:
       numbered parts) against its sources, and fix what is wrong in place. Do not edit code,
       tickets or Linear.
 
-      Sources: every file in $ARTIFACTS_DIR/design/prompts/ and $ARTIFACTS_DIR/design/tickets/,
+      Sources: every ticket in $ARTIFACTS_DIR/design/tickets/,
       the design system in $INPUTS.design_doc and the words in $INPUTS.vocabulary (skip a
       setting that is empty or a file that does not exist).
 
       Check that:
-      - every screen and state each ticket's prompt or Copy names is drawn, tagged with the
-        ticket;
+      - every screen, state and edge case each ticket names is drawn, tagged with the ticket;
       - every copy string appears word for word, or is listed as a wording choice;
       - nothing contradicts a ticket's Decisions;
       - every "Confirm in design review." decision is in the choices list;
@@ -222,7 +221,7 @@ nodes:
       const applied = read("applied.json") ? JSON.parse(read("applied.json")) : null;
       const parts = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^design-prompt(-\d+)?\.md$/.test(f)) : [];
       let stage, why;
-      if (["nothing", "waiting", "single", "current"].includes(route)) { stage = route; why = g.why; }
+      if (["nothing", "waiting", "current"].includes(route)) { stage = route; why = g.why; }
       else if (route === "ask") { stage = "asked"; why = `${m.asks.length} rule(s) the tickets in ${g.scope} leave open between them.`; }
       else if (route === "apply") { stage = "applied"; why = `Answers go into ${applied.map((s) => s.ticket).join(", ")}; design runs again when those updates end.`; }
       else if (published) { stage = "published"; why = `${g.scope} is ready for its mockup: ${published.map((d) => `${d.title} ${d.url}`).join("; ")}.`; }
@@ -233,6 +232,6 @@ nodes:
     output_format:
       type: object
       properties:
-        stage: { type: string, enum: [asked, applied, nothing, waiting, single, current, published, drafted, not-ready] }
+        stage: { type: string, enum: [asked, applied, nothing, waiting, current, published, drafted, not-ready] }
         why: { type: string }
       required: [stage, why]

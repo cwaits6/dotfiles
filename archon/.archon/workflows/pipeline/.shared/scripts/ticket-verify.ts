@@ -1,13 +1,12 @@
 // Read the filed ticket back from Linear and compare it with what the draft asked for.
 // Linear rewrites some markdown (a `>>>` collapsible becomes `+++`, `-` bullets become `*`),
 // so this compares structure and fields, never the raw text.
-import { getIssue, listComments } from "../linear.ts";
+import { getIssue } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/shape`;
 const filed: any = await Bun.file(`${dir}/filed.json`).json();
 const meta: any = await Bun.file(`${dir}/ticket.json`).json();
 const draft = await Bun.file(`${dir}/ticket.md`).text();
-const designPrompt = (await Bun.file(`${dir}/design-prompt.md`).text().catch(() => "")).trim();
 const launch = (process.env.INPUTS_LAUNCH_LABELS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 const live = await getIssue(filed.id);
@@ -45,18 +44,6 @@ if (answers) {
   if (dated < answers) problems.push(`Decisions has ${dated} entr${dated === 1 ? "y" : "ies"} dated ${today}, but ${answers} question(s) were answered`);
 }
 
-if (designPrompt) {
-  const comments = await listComments(filed.id);
-  const marked = comments.filter((c) => c.body.startsWith("**Claude Design prompt.**"));
-  const c = marked[marked.length - 1];
-  if (!c) problems.push("the design prompt comment is missing");
-  else {
-    if (marked.some((m) => m.reply)) problems.push("a design prompt is a reply in a thread, which can sync to the GitHub issue");
-    if (marked.length > 1) problems.push(`the ticket has ${marked.length} design prompt comments; it should have one`);
-    const head = designPrompt.split("\n").find((l) => l.trim())?.trim() ?? "";
-    if (head && !c.body.includes(head)) problems.push("the design prompt comment does not hold this run's prompt");
-  }
-}
 
 const out = { ok: problems.length === 0, problems, project: live.project ?? "", milestone: live.milestone ?? "", state: live.state };
 await Bun.write(`${dir}/verify.json`, JSON.stringify(out, null, 2));

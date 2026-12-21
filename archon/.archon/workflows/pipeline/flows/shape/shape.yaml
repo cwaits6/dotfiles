@@ -291,46 +291,8 @@ nodes:
         changed: { type: string }
       required: [changed]
 
-  - id: design-prompt
-    depends_on: [polish]
-    when: "$rounds.output.verdict == 'pass'"
-    model: large
-    prompt: |
-      The review state is "$INPUTS.review_state". Read $ARTIFACTS_DIR/shape/ticket.json. If
-      the review state is empty, or the ticket's "state" is not that state (ignore case),
-      write nothing and answer {"written": false}.
-
-      Otherwise write $ARTIFACTS_DIR/shape/design-prompt.md: one prompt the maintainer pastes
-      into Claude Design to make the mockup for this ticket. Do not edit code or Linear.
-      Read: $ARTIFACTS_DIR/shape/ticket.md, $ARTIFACTS_DIR/shape/research.md, the design system
-      in $INPUTS.design_doc and the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does
-      not exist), and the current screens the ticket changes, in the code.
-
-      The prompt stands alone: Claude Design sees nothing else. Write it in plain sentences,
-      in this order:
-      1. The product in one sentence, and who uses this screen and why.
-      2. The design system: the palette with hex values, the typefaces, control sizes and
-         spacing, and the accessibility floors, taken from $INPUTS.design_doc. Name the
-         existing screens it sits beside and describe how they look, so the mockup matches.
-      3. Every screen and state to draw: the main state, empty, loading, error, the longest
-         realistic content, and each edge case the ticket names. One line each.
-      4. The exact copy, word for word, from the ticket's Copy section.
-      5. Sample data: invented names and details only, never a real person. Use enough
-         rows to show the longest case.
-      6. The frames: the ones $INPUTS.design_doc names. If it names none, phone at 390 wide and
-         web at 1280 wide, plus each native app's own look when the ticket covers one. For a
-         printed page, also the page at the paper size the ticket names.
-      7. What to leave out: everything in the ticket's Out of scope.
-      8. The choices to confirm: every decision in the ticket that ends "Confirm in design
-         review.", stated as a choice to show side by side with its default.
-    output_format:
-      type: object
-      properties:
-        written: { type: boolean }
-      required: [written]
-
   - id: file
-    depends_on: [rounds, polish, design-prompt]
+    depends_on: [rounds, polish]
     when: "$INPUTS.mode == 'file' && $rounds.output.verdict == 'pass'"
     script: ticket-file
     runtime: bun
@@ -355,7 +317,7 @@ nodes:
       required: [ok, problems]
 
   - id: result
-    depends_on: [research, gate, rounds, polish, design-prompt, file, verify]
+    depends_on: [research, gate, rounds, polish, file, verify]
     trigger_rule: none_failed_min_one_success
     script: |
       const fs = require("node:fs");
@@ -371,14 +333,13 @@ nodes:
       const unverified = filed && (!verify || !verify.ok)
         ? ` Linear does not match the draft: ${verify ? verify.problems.join("; ") : "the check did not run"}.`
         : "";
-      const design = read("design-prompt.md") ? (filed ? " Needs a Claude Design mockup: the prompt is a comment on the ticket." : ` Needs a Claude Design mockup: the prompt is ${dir}/design-prompt.md.`) : "";
       let stage, why;
       if (route === "duplicate") { stage = "duplicate"; why = `Already covered by ${r.duplicate_of}.`; }
       else if (route === "ask") { stage = "asked"; why = `${r.asks.length} decision(s) needed before drafting.`; }
       else if (unverified) { stage = "unverified"; why = `${filed.updated ? "Updated" : "Created"} ${filed.id}: ${filed.url}.${unverified}`; }
-      else if (filed && filed.updated) { stage = "updated"; why = `Updated ${filed.id}: ${filed.url}. The old description is in ${dir}/before.md.${design}`; }
-      else if (filed) { stage = "filed"; why = `Created ${filed.id}: ${filed.url}.${design}`; }
-      else if (passed && mode !== "file") { stage = "drafted"; why = `Draft passed review: ${dir}/ticket.md.${design}`; }
+      else if (filed && filed.updated) { stage = "updated"; why = `Updated ${filed.id}: ${filed.url}. The old description is in ${dir}/before.md.`; }
+      else if (filed) { stage = "filed"; why = `Created ${filed.id}: ${filed.url}.`; }
+      else if (passed && mode !== "file") { stage = "drafted"; why = `Draft passed review: ${dir}/ticket.md.`; }
       else { stage = "not-ready"; why = `The draft did not pass review in 3 rounds. Read ${dir}/ticket.md and the last findings.`; }
       console.log(JSON.stringify({
         stage, why,
