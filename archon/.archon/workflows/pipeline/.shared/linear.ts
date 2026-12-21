@@ -216,6 +216,14 @@ async function relateAll(issueId: string, blockedBy: string[], related: string[]
   for (const r of related) await relate(r, "related", false);
 }
 
+// Comments stay in Linear: the GitHub sync carries the description, not comments.
+export async function addComment(identifier: string, body: string) {
+  const o = await gql(`query($id: String!) { issue(id: $id) { id } }`, { id: identifier });
+  await gql(`mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`, {
+    input: { issueId: o.issue.id, body },
+  });
+}
+
 export type NewIssue = {
   team: string;
   title: string;

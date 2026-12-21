@@ -25,6 +25,10 @@ inputs:
     description: Sections every ticket has.
     section: Tickets
     default: Problem,Who,Proposal,Acceptance
+  design_doc:
+    description: The repo file that defines the brand and design system, for the design prompt. Empty when the project has none.
+    section: Tickets
+    default: docs/design/DESIGN.md
   max_sentence_words:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets

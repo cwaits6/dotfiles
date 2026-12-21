@@ -1,7 +1,7 @@
 // Create the drafted ticket in Linear, or rewrite the existing one the draft
 // names. The only step of the pack that writes to Linear, so a ticket changes
 // once and only from a passed draft. An update saves the old description first.
-import { createIssue, updateIssue } from "../linear.ts";
+import { addComment, createIssue, updateIssue } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/shape`;
 const teamKey = process.env.INPUTS_LINEAR_TEAM?.trim();
@@ -42,6 +42,11 @@ if (meta.update) {
     blockedBy: meta.blocked_by ?? [],
     related: meta.related ?? [],
   });
+}
+
+const designPrompt = await Bun.file(`${dir}/design-prompt.md`).text().catch(() => "");
+if (designPrompt.trim()) {
+  await addComment(out.id, `**Claude Design prompt.** Paste everything below the line into Claude Design to make the mockup.\n\n---\n\n${designPrompt.trim()}`);
 }
 
 await Bun.write(`${dir}/filed.json`, JSON.stringify(out));

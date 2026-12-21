@@ -123,7 +123,9 @@ archon workflow attention --watch --json
   `other`). Answering the last question starts shape again with every decision so far.
 - When the run ends: one push and one line: the ticket id and URL (`filed`), the ticket it
   rewrote and where its old description is (`updated`), the existing ticket that covers it
-  (`duplicate`), or the draft path (`drafted`). For `not-ready`, read
+  (`duplicate`), or the draft path (`drafted`). When the result says the ticket needs a Claude
+  Design mockup, add that to the push: "<title>: in Design Review, Claude Design prompt is on
+  the ticket". The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
 - Stop the watcher when no shape run you started is still open.
