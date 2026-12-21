@@ -13,6 +13,23 @@ if (!teamKey) {
 const description = await Bun.file(`${dir}/ticket.md`).text();
 const meta: any = await Bun.file(`${dir}/ticket.json`).json();
 
+// Todo and the launch label are the maintainer's word to build and merge. Shape files
+// only into states before that, and never adds a launch label.
+const ALLOWED_STATES = ["backlog", "triage", "design review"];
+const LAUNCH_LABELS = (process.env.INPUTS_LAUNCH_LABELS || "next-release")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+if (meta.state && !ALLOWED_STATES.includes(String(meta.state).toLowerCase())) {
+  console.error(`Refused: shape files tickets only into ${ALLOWED_STATES.join(", ")}, not "${meta.state}".`);
+  process.exit(1);
+}
+const launch = (meta.labels ?? []).filter((l: string) => LAUNCH_LABELS.includes(l.toLowerCase()));
+if (launch.length) {
+  console.error(`Refused: shape never adds the launch label ${launch.join(", ")}. The maintainer adds it.`);
+  process.exit(1);
+}
+
 let out: { id: string; url: string; updated?: boolean };
 if (meta.update) {
   const r = await updateIssue({

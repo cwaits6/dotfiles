@@ -29,6 +29,11 @@ inputs:
     description: The repo file that defines the brand and design system, for the design prompt. Empty when the project has none.
     section: Tickets
     default: docs/design/DESIGN.md
+  launch_labels:
+    type: list
+    description: Labels that start a build when a ticket is in Todo. The file step refuses to add them.
+    section: Tickets
+    default: next-release
   max_sentence_words:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets
