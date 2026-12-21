@@ -233,7 +233,7 @@ nodes:
       const dir = `${process.env.ARTIFACTS_DIR}/shape`;
       const read = (f) => { try { return fs.readFileSync(`${dir}/${f}`, "utf8").trim(); } catch { return ""; } };
       const r = $research.output;
-      const route = $gate.output.route;
+      const route = ($gate.output).route;
       const mode = process.env.INPUTS_MODE || "file";
       const filed = read("filed.json") ? JSON.parse(read("filed.json")) : null;
       const passed = read("verdict") === "pass";
