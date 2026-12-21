@@ -159,6 +159,9 @@ nodes:
             Findings from the previous review round (empty on the first round; when present,
             this round's job is to resolve every one of them in the existing draft):
             $LOOP_PREV.check.output
+            On the first round, when $INPUTS.prior names a research file and a ticket.md sits
+            in the same folder, copy that ticket.md and ticket.json into $ARTIFACTS_DIR/shape/
+            and revise them instead of starting over.
 
             Write $ARTIFACTS_DIR/shape/ticket.md: the ticket body, without the title line, with
             the sections in this order and only these: $INPUTS.sections. Omit an optional
@@ -233,17 +236,51 @@ nodes:
             allow it. The writing rules govern the text above Agent notes; in Agent notes,
             sentence length and parentheses are not findings, but a choice left to the builder
             is. Style preferences beyond the rules are not findings.
+
+            The previous round's findings (empty on the first round):
+            $LOOP_PREV.check.output
+            First check that each of them is resolved; an unresolved one keeps its class.
+
+            Sort every finding into one of two classes:
+            - blocking: a wrong fact; a behavior, edge case or test the build needs and the
+              ticket does not state; a lint error; a contradiction of a decision; a product
+              choice with no reasonable default.
+            - minor: wording, a sentence over the limit, a fact written twice, a note that
+              could be more precise, and a product choice that has a reasonable default. For a
+              choice, name the default; the next step writes it into the ticket and, for a
+              design-review ticket, the design prompt lists it as a choice to confirm.
             mkdir -p $ARTIFACTS_DIR/shape, then write exactly `pass` or `fail` to
-            $ARTIFACTS_DIR/shape/verdict. Pass only with no findings.
+            $ARTIFACTS_DIR/shape/verdict. Pass when no finding is blocking.
           output_format:
             type: object
             properties:
               verdict: { type: string, enum: [pass, fail] }
               findings: { type: string }
-            required: [verdict, findings]
+              minor: { type: string }
+            required: [verdict, findings, minor]
+
+  - id: polish
+    depends_on: [rounds]
+    when: "$rounds.output.verdict == 'pass'"
+    model: large
+    prompt: |
+      Fix these minor review findings in $ARTIFACTS_DIR/shape/ticket.md and ticket.json. Do
+      not edit code or Linear, and change nothing else in the ticket:
+      $rounds.output.minor
+
+      For a product choice the reviewer gave a default for, write the default into the
+      ticket as a decision dated today, ending with "Confirm in design review." when
+      ticket.json's state is a design-review state.
+      Then run `bun "$PACK_DIR/.shared/scripts/ticket-lint.ts"` and fix every error it prints.
+      When there is nothing to fix, change nothing.
+    output_format:
+      type: object
+      properties:
+        changed: { type: string }
+      required: [changed]
 
   - id: design-prompt
-    depends_on: [rounds]
+    depends_on: [polish]
     when: "$rounds.output.verdict == 'pass'"
     model: large
     prompt: |
@@ -269,8 +306,9 @@ nodes:
          rows to show the longest case.
       6. The frames: phone at 390 wide, web at 1280 wide, and the iPhone app's native look
          when the ticket covers the phone. For a printed page, also the page at Letter size.
-      7. What to leave out: everything in the ticket's Out of scope, and any decision the
-         ticket leaves to the design review, stated as an open choice to show side by side.
+      7. What to leave out: everything in the ticket's Out of scope.
+      8. The choices to confirm: every decision in the ticket that ends "Confirm in design
+         review.", stated as a choice to show side by side with its default.
     output_format:
       type: object
       properties:
@@ -278,7 +316,7 @@ nodes:
       required: [written]
 
   - id: file
-    depends_on: [rounds, design-prompt]
+    depends_on: [rounds, polish, design-prompt]
     when: "$INPUTS.mode == 'file' && $rounds.output.verdict == 'pass'"
     script: ticket-file
     runtime: bun
@@ -291,7 +329,7 @@ nodes:
       required: [id, url]
 
   - id: result
-    depends_on: [research, gate, rounds, design-prompt, file]
+    depends_on: [research, gate, rounds, polish, design-prompt, file]
     trigger_rule: none_failed_min_one_success
     script: |
       const fs = require("node:fs");
