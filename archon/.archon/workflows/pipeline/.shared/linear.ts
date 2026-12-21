@@ -216,7 +216,9 @@ async function relateAll(issueId: string, blockedBy: string[], related: string[]
   for (const r of related) await relate(r, "related", false);
 }
 
-// Comments stay in Linear: the GitHub sync carries the description, not comments.
+// A new top-level comment stays in Linear. A reply in the thread titled "This comment
+// thread is synced to a corresponding GitHub issue" is copied to the GitHub issue, which
+// may be public, so this never sets parentId. Tested 2026-12-21.
 export async function addComment(identifier: string, body: string) {
   const o = await gql(`query($id: String!) { issue(id: $id) { id } }`, { id: identifier });
   await gql(`mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`, {
