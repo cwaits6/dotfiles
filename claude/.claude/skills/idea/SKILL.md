@@ -1,6 +1,6 @@
 ---
 name: idea
-description: Take an idea from a sentence to a filed Linear ticket. Sizes the idea, runs the right thinking session with the user (brainstorming, office hours, grilling, domain modeling, CEO or eng plan review) when it needs one, writes a decision record, and starts the Archon `shape` workflow, which researches the repo and files a ticket an agent can build alone. Use when the user says "/idea", "I have an idea", "new idea", "let's ticket this", "turn this into a ticket", "shape this", or describes a feature, change or fix they want written up. NOT for building a ticket that already exists.
+description: Take an idea from a sentence to a filed Linear ticket. Sizes the idea, runs the right thinking session with the user (brainstorming, office hours, grilling, domain modeling, CEO or eng plan review) when it needs one, writes a decision record, and starts the Archon `shape` workflow, which researches the repo and files a ticket an agent can build alone. Also refreshes existing tickets into the current template ("/idea refresh <ids>"). Use when the user says "/idea", "I have an idea", "new idea", "let's ticket this", "turn this into a ticket", "shape this", "refresh these tickets", or describes a feature, change or fix they want written up. NOT for building a ticket that already exists.
 ---
 
 # Idea → ticket
@@ -22,8 +22,10 @@ Rules for the whole skill:
 
 From the current repo root:
 - Archon project: the row of `archon project list` whose PATH is this repo; use its KEY.
-- Linear team: `settings.linear_team` in `.archon/packs/pipeline.yaml` if the file exists;
-  else the team key the repo's AGENTS.md names; else ask the user once.
+- Linear team: `settings.linear_team` in `.archon/packs/pipeline.yaml` on the repo's main
+  branch, which Archon reads for every run of the pack; then leave out `--input linear_team`.
+  Else the team key the repo's AGENTS.md names, passed as `--input linear_team=<KEY>` on every
+  run; else ask the user once.
 - If the repo is not an Archon project, stop and say so (`archon project add --path .`).
 
 ## 2. Size the idea
@@ -86,8 +88,10 @@ From the repo root:
 
 ```bash
 archon workflow run --workflow shape --project <project key> --item idea-<slug> \
-  --input idea=<record path> --input linear_team=<KEY> --json
+  --input idea=<record path> --json
 ```
+
+Add `--input linear_team=<KEY>` only when the repo has no `.archon/packs/pipeline.yaml`.
 
 Pass the record's **path** (`--input`), never its content (`--input-file`): every step of
 shape reads the file again, so a decision the user changes during the run reaches every step
@@ -119,13 +123,56 @@ archon workflow attention --watch --json
 - When a line is an ask on `idea-<slug>`: send the user a push notification (PushNotification,
   one line: "<idea title>: shape has N questions"), then show each question with its options
   and recommendation. Answer only with the user's choice:
-  `archon workflow answer --ref <ref> --choose <option-id>` (or `--text "<their words>"` for
-  `other`). Answering the last question starts shape again with every decision so far.
+  `archon workflow answer --ref <ref> --choose <option-id>`, adding `--text "<their words>"`
+  for `other` or for a note on a choice. Write `--text` and its value as two literal arguments;
+  never build them from a shell expansion, which zsh passes as one word. Answering the last
+  question starts shape again with every decision so far.
 - When the run ends: one push and one line: the ticket id and URL (`filed`), the ticket it
   rewrote and where its old description is (`updated`), the existing ticket that covers it
-  (`duplicate`), or the draft path (`drafted`). When the result says the ticket needs a Claude
+  (`duplicate`), or the draft path (`drafted`). For `unverified`, the ticket was written but
+  Linear does not match the draft: the result lists each difference; fix it in Linear or
+  start shape again on the same item, and tell the user which. When the result says the ticket needs a Claude
   Design mockup, add that to the push: "<title>: in Design Review, Claude Design prompt is on
   the ticket". The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
 - Stop the watcher when no shape run you started is still open.
+
+## 7. Refresh existing tickets
+
+`/idea refresh <ticket ids or a range, e.g. T42-543..549>` rewrites tickets written before
+the current template, in place, with shape's update mode. Refresh just in time: the tickets
+about to be built, not a whole backlog, since each run costs one shape run and later tickets
+may change before anyone builds them.
+
+1. Read each ticket (`bun ~/.archon/workflows/pipeline/.shared/scripts/linear.ts get <ID>`)
+   and its project. Collect the decisions the user has already made that the tickets do not
+   record yet (from the conversation, project notes, or by asking once for the whole batch).
+2. Write one record per ticket,
+   `~/.archon/ideas/<project-key with / as ->/<YYYY-MM-DD>-update-<id lowercase>.md`:
+
+   ```markdown
+   # Decision record: Bring <ID> up to the ticket template
+
+   Project: <project key> · Linear team: <KEY> · Date: <YYYY-MM-DD> · Route: update of an existing ticket
+
+   ## Idea
+   Rewrite <ID> "<title>" in the current ticket template and writing rules, so an agent can
+   build it from the ticket alone. Set update_of to <ID>. Keep its scope and every decision it
+   already holds; do not add features. Fix any fact that is wrong on main. Move inline strings
+   into Copy, dated decisions into Decisions, and build facts into Agent notes. A question the
+   ticket leaves open is a question for the user, not a choice to make silently.
+
+   ## Decisions
+   - <YYYY-MM-DD>: <each shared decision for the batch, including which blocked-by links are real>
+
+   ## Out of scope
+   - Every other ticket in the batch.
+   ```
+3. Start shape for each, `--item update-<id lowercase>`, as in step 5. Start at most three at
+   once and start the next from the watcher in step 6 when one ends, so the batch does not
+   run as one burst.
+4. Collect the questions from the whole batch before showing them, number them across
+   tickets, and point out where one ticket's answer changes another's. Answer per step 6.
+5. When each run ends `updated`, give one line per ticket: what changed and the defaults it
+   marked "Confirm in design review". Its old description is in the run's `before.md`.
