@@ -239,7 +239,10 @@ nodes:
                gives an existing ticket's milestone; `... scope --team $INPUTS.linear_team
                --project "<project>" --milestone "<milestone>"` lists the rest). A rule, a word,
                a count or a permission that disagrees with one of them, or a place where the two
-               meet and neither says what happens, is a finding. Name the other ticket.
+               meet and neither says what happens, is a finding. Name the other ticket. Its
+               fix is to match the other ticket, unless a decision says the other ticket is
+               wrong; when matching would break this ticket's own decision, it is a product
+               choice with no reasonable default.
 
             Every lint error is a finding. Every lint warning is a finding unless the rules
             allow it. The writing rules govern the text above Agent notes; in Agent notes,
