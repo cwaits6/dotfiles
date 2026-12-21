@@ -242,7 +242,12 @@ nodes:
                meet and neither says what happens, is a finding. Name the other ticket. Its
                fix is to match the other ticket, unless a decision says the other ticket is
                wrong; when matching would break this ticket's own decision, it is a product
-               choice with no reasonable default.
+               choice with no reasonable default. The draft states what this ticket builds
+               and the contract it offers the others (a function, a column, a rule). It never
+               says how another ticket builds its part: such a line is a finding, and its fix
+               is to delete it. Another ticket's own run brings it into line, and a sibling
+               that disagrees only with a decision dated in this run is not a finding: its
+               own update run applies the same decision.
 
             Every lint error is a finding. Every lint warning is a finding unless the rules
             allow it. The writing rules govern the text above Agent notes; in Agent notes,
