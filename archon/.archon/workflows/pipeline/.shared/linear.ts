@@ -228,10 +228,26 @@ export async function addComment(identifier: string, body: string) {
 
 export async function listComments(identifier: string) {
   const d = await gql(
-    `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { body parent { id } } } } }`,
+    `query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body createdAt parent { id } } } } }`,
     { id: identifier },
   );
-  return d.issue.comments.nodes.map((c: any) => ({ body: c.body as string, reply: !!c.parent }));
+  return d.issue.comments.nodes
+    .map((c: any) => ({ id: c.id as string, body: c.body as string, reply: !!c.parent, at: c.createdAt as string }))
+    .sort((x: any, y: any) => x.at.localeCompare(y.at));
+}
+
+// Replace the text of the top-level comment that starts with `mark`, or add one. Later
+// copies with the same mark are deleted, so a ticket keeps one. Never a reply: see addComment.
+export async function upsertMarkedComment(identifier: string, mark: string, body: string) {
+  const mine = (await listComments(identifier)).filter((c) => !c.reply && c.body.startsWith(mark));
+  if (!mine.length) return addComment(identifier, body);
+  await gql(`mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }`, {
+    id: mine[0].id,
+    input: { body },
+  });
+  for (const extra of mine.slice(1)) {
+    await gql(`mutation($id: String!) { commentDelete(id: $id) { success } }`, { id: extra.id });
+  }
 }
 
 export type NewIssue = {
@@ -281,4 +297,47 @@ export async function createIssue(n: NewIssue) {
   const issue = d.issueCreate.issue;
   await relateAll(issue.id, n.blockedBy ?? [], n.related ?? []);
   return { id: issue.identifier, url: issue.url };
+}
+
+// Tickets in one project, optionally one of its milestones and one state.
+export async function issuesInScope(o: { team: string; project: string; milestone?: string; state?: string }) {
+  const filter: any = { team: { key: { eq: o.team } }, project: { name: { eq: o.project } } };
+  if (o.milestone) filter.projectMilestone = { name: { eq: o.milestone } };
+  if (o.state) filter.state = { name: { eqIgnoreCase: o.state } };
+  const d = await gql(
+    `query($filter: IssueFilter) { issues(filter: $filter, first: 100) { nodes { identifier title url description state { name } projectMilestone { name } } } }`,
+    { filter },
+  );
+  return d.issues.nodes.map((i: any) => ({
+    id: i.identifier as string,
+    title: i.title as string,
+    url: i.url as string,
+    state: i.state.name as string,
+    milestone: (i.projectMilestone?.name ?? null) as string | null,
+    description: (i.description ?? "") as string,
+  }));
+}
+
+// Create a document on a project, or replace the text of the one with this title.
+// Project documents stay in Linear; nothing syncs them to a GitHub issue.
+export async function upsertProjectDocument(project: string, title: string, content: string) {
+  const p = await gql(
+    `query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { id documents { nodes { id title url } } } } }`,
+    { name: project },
+  );
+  const proj = p.projects.nodes[0];
+  if (!proj) throw new Error(`Linear: no project named "${project}"`);
+  const doc = proj.documents.nodes.find((d: any) => d.title === title);
+  if (doc) {
+    const u = await gql(
+      `mutation($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { document { url } } }`,
+      { id: doc.id, input: { content } },
+    );
+    return { url: u.documentUpdate.document.url as string, updated: true };
+  }
+  const c = await gql(
+    `mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { document { url } } }`,
+    { input: { title, content, projectId: proj.id } },
+  );
+  return { url: c.documentCreate.document.url as string, updated: false };
 }

@@ -47,9 +47,15 @@ if (answers) {
 
 if (designPrompt) {
   const comments = await listComments(filed.id);
-  const c = comments.find((c) => c.body.startsWith("**Claude Design prompt.**"));
+  const marked = comments.filter((c) => c.body.startsWith("**Claude Design prompt.**"));
+  const c = marked[marked.length - 1];
   if (!c) problems.push("the design prompt comment is missing");
-  else if (c.reply) problems.push("the design prompt is a reply in a thread, which can sync to the GitHub issue");
+  else {
+    if (marked.some((m) => m.reply)) problems.push("a design prompt is a reply in a thread, which can sync to the GitHub issue");
+    if (marked.length > 1) problems.push(`the ticket has ${marked.length} design prompt comments; it should have one`);
+    const head = designPrompt.split("\n").find((l) => l.trim())?.trim() ?? "";
+    if (head && !c.body.includes(head)) problems.push("the design prompt comment does not hold this run's prompt");
+  }
 }
 
 const out = { ok: problems.length === 0, problems };

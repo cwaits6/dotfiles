@@ -42,6 +42,10 @@ inputs:
     description: Labels that start a build when a ticket is in Todo. The file and verify steps refuse them on a ticket shape writes.
     section: Tickets
     default: ""
+  max_prompt_words:
+    description: The longest merged design prompt the design flow writes as one file. Past it, the prompt is split into parts by screen group.
+    section: Design
+    default: "8000"
   max_sentence_words:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets
@@ -64,3 +68,19 @@ bindings:
       linear_team: { input: linear_team }
       decisions: { item: answers }
       prior: { result: /research }
+
+  # Answers to design's questions start design again on the same scope.
+  design-after-answers:
+    workflow: design
+    resource: design
+    capacity: 1
+    overlap: queue
+    asks_settled:
+      workflow: design
+      settled: answered
+    inputs:
+      project: { input: project }
+      milestone: { input: milestone }
+      mode: { input: mode }
+      linear_team: { input: linear_team }
+      decisions: { item: answers }
