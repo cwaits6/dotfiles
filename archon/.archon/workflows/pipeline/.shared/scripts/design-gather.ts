@@ -25,15 +25,18 @@ const title = `Design prompt: ${milestone || project}`;
 // waiting check reads the shape runs of the scope's tickets.
 const git = (args: string[], cwd?: string) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-const archon = (args: string[]) =>
-  JSON.parse(execFileSync("archon", [...args, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+const archon = (args: string[], cwd?: string) =>
+  JSON.parse(execFileSync("archon", [...args, "--json"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
 let key = "";
+let home = "";
 try {
   const here = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const d = archon(["project", "list"]);
-  key = (d.projects ?? d).find((p: any) => {
+  const p = (d.projects ?? d).find((p: any) => {
     try { return git(["rev-parse", "--path-format=absolute", "--git-common-dir"], p.path) === here; } catch { return false; }
-  })?.key ?? "";
+  });
+  key = p?.key ?? "";
+  home = p?.path ?? "";
 } catch {}
 
 const done = async (route: string, why: string, extra: object = {}) => {
@@ -51,11 +54,14 @@ const inReview = all.filter((i) => i.state.toLowerCase() === state.toLowerCase()
 if (ticket && !inReview.some((i) => i.id === ticket)) await done("nothing", `${ticket} is not in ${state}.`);
 if (!inReview.length) await done("nothing", `No ticket in ${scope} is in ${state}.`);
 
-if (key) {
+// `workflow runs` takes its project from the directory it runs in, so run it in the
+// project's own checkout. A failed lookup counts as open: merging early costs a model run.
+if (home) {
   for (const i of all) {
     if (i.id === ticket) continue;
     let runs: any[] = [];
-    try { runs = archon(["workflow", "runs", "--project", key, "--item", `update-${i.id.toLowerCase()}`]).runs ?? []; } catch {}
+    try { runs = archon(["workflow", "runs", "--item", `update-${i.id.toLowerCase()}`], home).runs ?? []; }
+    catch { await done("waiting", `Could not read ${i.id}'s shape runs; the next shape end starts design again.`); }
     const last = runs.filter((r) => r.workflow === "shape").sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? "")).pop();
     if (last && (!["completed", "failed", "cancelled"].includes(last.status) || last.outcome === "asked")) {
       await done("waiting", `${i.id} still has a shape run ${last.outcome === "asked" ? "waiting on a question" : "open"}; its end starts design again.`);
