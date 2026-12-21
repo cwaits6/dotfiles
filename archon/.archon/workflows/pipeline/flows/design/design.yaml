@@ -224,7 +224,7 @@ nodes:
       let stage, why;
       if (["nothing", "waiting", "single", "current"].includes(route)) { stage = route; why = g.why; }
       else if (route === "ask") { stage = "asked"; why = `${m.asks.length} rule(s) the tickets in ${g.scope} leave open between them.`; }
-      else if (route === "apply") { stage = "applied"; why = `Answers go into ${applied.started.map((s) => s.ticket).join(", ")}; design runs again when those updates end.`; }
+      else if (route === "apply") { stage = "applied"; why = `Answers go into ${applied.map((s) => s.ticket).join(", ")}; design runs again when those updates end.`; }
       else if (published) { stage = "published"; why = `${g.scope} is ready for its mockup: ${published.map((d) => `${d.title} ${d.url}`).join("; ")}.`; }
       else if (parts.length && (process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Prompt written: ${parts.map((p) => `${dir}/${p}`).join(", ")}.`; }
       else { stage = "not-ready"; why = `The check could not fix everything. Read ${dir}/ and the check's list.`; }
