@@ -70,8 +70,16 @@ runs a thinking session when one is needed, writes a decision record to
 Set up once per Mac:
 
 ```bash
-# A Linear personal API key, kept in the Keychain (never in a file)
-security add-generic-password -a "$USER" -s archon-linear-api-key -w
+# Secrets come from Proton Pass through a Proton Pass agent: a login that reads
+# only the items granted to it, expires, and logs every read.
+pass-cli login                                     # your account, only for this setup
+pass-cli agent create archon --expiration 1y       # prints the agent token
+security add-generic-password -a "$USER" -s archon-proton-agent -w   # paste it
+pass-cli agent access grant archon --vault-name "<vault>" --item-title "<Linear key item>"
+pass-cli logout                                    # leave only the agent logged in
+# ~/.archon/pass-refs.json (chmod 600), the item's own share, as the agent sees it:
+#   { "linear": "pass://<item share id>/<item id>/<field>" }
+# Audit: pass-cli agent monitor archon. Renew before it expires: pass-cli agent renew archon
 ```
 
 Set up once per repo:

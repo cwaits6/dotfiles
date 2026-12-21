@@ -1,20 +1,14 @@
 // Linear GraphQL client shared by the pipeline pack's scripts and its agents' CLI.
-// The key comes from LINEAR_API_KEY, else the macOS Keychain item
-// "archon-linear-api-key", so it never sits in a file Archon copies into a run.
+// The key comes from LINEAR_API_KEY, else Proton Pass through a scoped,
+// read-only Proton Pass agent (see readSecret), so no key sits in a plain file.
+import { readSecret } from "./secrets.ts";
 
 const ENDPOINT = "https://api.linear.app/graphql";
 
 function readKey(): string {
   const fromEnv = process.env.LINEAR_API_KEY?.trim();
   if (fromEnv) return fromEnv;
-  const r = Bun.spawnSync(["security", "find-generic-password", "-s", "archon-linear-api-key", "-w"]);
-  const key = r.stdout.toString().trim();
-  if (r.exitCode !== 0 || !key) {
-    throw new Error(
-      "No Linear API key. Store one with: security add-generic-password -a \"$USER\" -s archon-linear-api-key -w",
-    );
-  }
-  return key;
+  return readSecret("linear", "Archon pipeline calls the Linear API");
 }
 
 let cachedKey: string | undefined;
