@@ -44,7 +44,8 @@ if (accStart >= 0) {
 let fence = false;
 lines.forEach((raw, i) => {
   if (/^\s*```/.test(raw)) fence = !fence;
-  if (fence || sectionOf(i) === "Copy" || /^\s*\|/.test(raw) || /^#|^>>>/.test(raw)) return;
+  // The writing rules are for people: Copy holds the app's own words, Agent notes are for the build.
+  if (fence || ["Copy", "Agent notes"].includes(sectionOf(i)) || /^\s*\|/.test(raw) || /^#|^>>>/.test(raw)) return;
   const text = raw.replace(/`[^`]*`/g, "X").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*([-*]|\d+\.)\s+(\[ \]\s+)?/, "");
   for (const s of text.split(/(?<=[.!?:])\s+/)) {
     const words = s.trim().split(/\s+/).filter(Boolean).length;

@@ -230,7 +230,9 @@ nodes:
                ticket with its date, and nothing contradicts it: $INPUTS.decisions
 
             Every lint error is a finding. Every lint warning is a finding unless the rules
-            allow it. Style preferences beyond the rules are not findings.
+            allow it. The writing rules govern the text above Agent notes; in Agent notes,
+            sentence length and parentheses are not findings, but a choice left to the builder
+            is. Style preferences beyond the rules are not findings.
             mkdir -p $ARTIFACTS_DIR/shape, then write exactly `pass` or `fail` to
             $ARTIFACTS_DIR/shape/verdict. Pass only with no findings.
           output_format:
