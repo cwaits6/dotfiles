@@ -53,5 +53,6 @@ bindings:
     inputs:
       idea: { input: idea }
       mode: { input: mode }
+      linear_team: { input: linear_team }
       decisions: { item: answers }
       prior: { result: /research }
