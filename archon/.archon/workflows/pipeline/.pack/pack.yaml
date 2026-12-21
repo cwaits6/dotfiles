@@ -69,6 +69,23 @@ bindings:
       decisions: { item: answers }
       prior: { result: /research }
 
+  # A ticket filed or rewritten by shape starts design on its milestone. design's first
+  # step decides in seconds, with no model, whether there is work yet, so one queue slot
+  # is enough: the last ticket of a milestone to settle is the one that merges.
+  design-after-shape:
+    workflow: design
+    resource: design
+    capacity: 1
+    overlap: queue
+    run_ended:
+      workflow: shape
+      outcome: [filed, updated]
+    inputs:
+      project: { result: /project }
+      milestone: { result: /milestone }
+      ticket: { result: /ticket }
+      linear_team: { input: linear_team }
+
   # Answers to design's questions start design again on the same scope.
   design-after-answers:
     workflow: design
@@ -81,6 +98,7 @@ bindings:
     inputs:
       project: { input: project }
       milestone: { input: milestone }
+      ticket: { input: ticket }
       mode: { input: mode }
       linear_team: { input: linear_team }
       decisions: { item: answers }

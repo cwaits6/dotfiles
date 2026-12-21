@@ -77,6 +77,8 @@ const ISSUE_FIELDS = `
   state { name type }
   labels(first: 50) { nodes { name } }
   project { name }
+  projectMilestone { name }
+  updatedAt
   assignee { name }
   attachments(first: 20) { nodes { title url } }
   relations(first: 50) { nodes { type relatedIssue { identifier title state { name type } } } }
@@ -102,6 +104,8 @@ function shapeIssue(i: any) {
     priority: i.priority,
     labels: i.labels.nodes.map((l: any) => l.name),
     project: i.project?.name ?? null,
+    milestone: i.projectMilestone?.name ?? null,
+    updatedAt: i.updatedAt as string,
     assignee: i.assignee?.name ?? null,
     links: i.attachments.nodes,
     blockedBy: blockedBy.map(brief),
@@ -305,7 +309,7 @@ export async function issuesInScope(o: { team: string; project: string; mileston
   if (o.milestone) filter.projectMilestone = { name: { eq: o.milestone } };
   if (o.state) filter.state = { name: { eqIgnoreCase: o.state } };
   const d = await gql(
-    `query($filter: IssueFilter) { issues(filter: $filter, first: 100) { nodes { identifier title url description state { name } projectMilestone { name } } } }`,
+    `query($filter: IssueFilter) { issues(filter: $filter, first: 100) { nodes { identifier title url description updatedAt state { name } projectMilestone { name } } } }`,
     { filter },
   );
   return d.issues.nodes.map((i: any) => ({
@@ -314,12 +318,22 @@ export async function issuesInScope(o: { team: string; project: string; mileston
     url: i.url as string,
     state: i.state.name as string,
     milestone: (i.projectMilestone?.name ?? null) as string | null,
+    updatedAt: i.updatedAt as string,
     description: (i.description ?? "") as string,
   }));
 }
 
 // Create a document on a project, or replace the text of the one with this title.
 // Project documents stay in Linear; nothing syncs them to a GitHub issue.
+export async function projectDocument(project: string, title: string) {
+  const p = await gql(
+    `query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { documents { nodes { title url updatedAt } } } } }`,
+    { name: project },
+  );
+  const doc = p.projects.nodes[0]?.documents.nodes.find((d: any) => d.title === title);
+  return doc ? { url: doc.url as string, updatedAt: doc.updatedAt as string } : null;
+}
+
 export async function upsertProjectDocument(project: string, title: string, content: string) {
   const p = await gql(
     `query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { id documents { nodes { id title url } } } } }`,

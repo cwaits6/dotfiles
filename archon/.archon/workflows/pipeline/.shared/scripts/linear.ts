@@ -2,7 +2,7 @@
 //   bun "$PACK_DIR/.shared/scripts/linear.ts" <command> [args]
 // Commands print JSON. Writing tickets is not offered here: only the pack's
 // deterministic file step creates tickets.
-import { getIssue, listIssues, searchIssues, team } from "../linear.ts";
+import { getIssue, issuesInScope, listIssues, searchIssues, team } from "../linear.ts";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name: string) => {
@@ -15,7 +15,8 @@ const usage = `usage:
   linear.ts team <KEY>                                  states, labels and open projects
   linear.ts get <ID>                                    one ticket, with blocked-by and related links
   linear.ts search <text> [--team KEY] [--limit N]      tickets matching the text
-  linear.ts list --team KEY [--state S] [--label L] [--limit N]`;
+  linear.ts list --team KEY [--state S] [--label L] [--limit N]
+  linear.ts scope --team KEY --project P [--milestone M] [--state S]   tickets of a project or milestone`;
 
 try {
   let out: unknown;
@@ -36,6 +37,10 @@ try {
         label: flag("label"),
         limit: Number(flag("limit") ?? 50),
       });
+      break;
+    case "scope":
+      out = (await issuesInScope({ team: flag("team") ?? "", project: flag("project") ?? "", milestone: flag("milestone"), state: flag("state") }))
+        .map(({ description, ...rest }) => rest);
       break;
     default:
       console.error(usage);

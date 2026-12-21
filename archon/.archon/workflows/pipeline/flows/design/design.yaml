@@ -2,18 +2,22 @@ name: design
 description: |
   Merge the design prompts of every ticket in one milestone (or one project) that
   waits in the review state into one prompt for one mockup, so the screens the
-  tickets share are designed together. States the design system, frames and one
-  sample cast once, orders the screens by where they appear, shows where tickets
-  meet, and lists every choice to confirm. Asks the maintainer every question the
-  tickets leave open between them. Posts the result as a document on the Linear
+  tickets share are designed together: the design system, frames and one sample cast
+  stated once, screens grouped by where they appear, the places tickets meet drawn as
+  states, and one list of choices to confirm. Posts it as a document on the Linear
   project; nothing syncs it to GitHub.
 
-  Run on an item, one per scope: --item design-<milestone or project slug>, with
-  --input project=<Linear project> and --input milestone=<milestone name> (empty
-  for the whole project). Answers start it again (binding design-after-answers).
-  mode "draft" writes the prompt to the run's artifacts and posts nothing.
+  Starts by itself when a shape run files or updates a ticket (binding
+  design-after-shape). A script decides first, with no model, whether there is work:
+  the last ticket of a milestone to settle starts the merge, and the runs before it
+  stop in seconds. Asks the maintainer only for a rule the tickets leave open between
+  them. Answers go into the tickets through shape update runs, whose ends start design
+  again to publish.
 
-  NOT for: changing tickets, or making the mockup (the maintainer does that).
+  By hand: --item design-<slug> --input project=<Linear project> --input
+  milestone=<name>. mode "draft" writes the prompt to the artifacts only.
+
+  NOT for: changing tickets itself, or making the mockup (the maintainer does that).
 
 mutates_checkout: false
 
@@ -24,14 +28,17 @@ inputs:
   milestone:
     default: ""
     description: The project milestone to merge. Empty merges every ticket of the project in the review state.
+  ticket:
+    default: ""
+    description: The ticket whose shape run started this one. Empty when started by hand.
   mode:
     default: file
     description: "file: post the prompt to the Linear project. draft: write it to the artifacts only."
   decisions:
     default: "[]"
-    description: Every decision made on this scope so far, as JSON. Bindings fill it.
+    description: Answers to this flow's questions, as JSON. Bindings fill it.
 
-returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [published, drafted, nothing] }
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [published, applied, waiting, single, current, nothing, drafted] }
 
 nodes:
   - id: gather
@@ -41,15 +48,18 @@ nodes:
     output_format:
       type: object
       properties:
-        count: { type: number }
-        with_prompt: { type: array, items: { type: string } }
-        without_prompt: { type: array, items: { type: string } }
+        route: { type: string, enum: [nothing, waiting, single, current, merge] }
+        why: { type: string }
         scope: { type: string }
-      required: [count, with_prompt, without_prompt, scope]
+        title: { type: string }
+        count: { type: number }
+        without_prompt: { type: array, items: { type: string } }
+        project_key: { type: string }
+      required: [route, why, scope, title, count, without_prompt, project_key]
 
   - id: merge
     depends_on: [gather]
-    when: "$gather.output.count > 0"
+    when: "$gather.output.route == 'merge'"
     model: large
     asks: true
     prompt: |
@@ -60,22 +70,40 @@ nodes:
       $ARTIFACTS_DIR/design/tickets/ (each ticket's full text; its Decisions are final). Read
       the design system in $INPUTS.design_doc and the product words in $INPUTS.vocabulary
       (skip a setting that is empty or a file that does not exist), and the current screens
-      the tickets change, in the code. Tickets in scope with no design prompt of their own:
-      $gather.output.without_prompt. Cover their screens from the ticket text.
+      the tickets change, in the code. Tickets with no prompt of their own, covered from
+      their text: $gather.output.without_prompt
 
-      DECISIONS ALREADY MADE on this scope (JSON; an answer here is final, never ask it again):
+      ANSWERS to this flow's earlier questions (JSON; final, never ask again):
       $INPUTS.decisions
 
-      First find what the tickets leave open between them: places where two tickets meet and
-      neither says what happens, and places where two tickets disagree (a word, a rule, who
-      may do what, a count). A question a ticket's Decisions or the decisions above already
-      answer is settled. Leave an ask for every open one, with options and your
-      recommendation; do not settle it with a silent default. Wording is not a question:
-      when tickets use different words for one thing, use the word the vocabulary file gives
-      and list the others under the choices to confirm.
+      STEP 1, when the answers above hold one that no ticket's Decisions record yet (the list
+      can also hold earlier answers the tickets already carry; skip those): the tickets come
+      first. For each ticket such an answer changes, write $ARTIFACTS_DIR/design/apply/<ID>.md:
 
-      If there is no ask, write the prompt. It stands alone: Claude Design sees nothing else.
-      Plain sentences, no marketing tone. In this order:
+        # Decision record: Apply the design review answers to <ID>
+
+        ## Idea
+        Update <ID> "<title>" with the decisions below. Set update_of to <ID>. Apply only
+        the decisions that touch this ticket and keep everything else. Record each under
+        Decisions with today's date, and change Copy, Proposal, Acceptance and Agent notes
+        to match. Do not add features.
+
+        ## Decisions
+        - <date>: <each answer that touches this ticket, as a plain decision>
+
+      Then stop: write no prompt, and answer with apply set to the ticket ids. The shape
+      runs that update the tickets start this flow again.
+
+      STEP 2, when every answer is already in the tickets: find what the tickets leave open between them, where
+      two tickets meet and neither says what happens, or where they disagree. Leave an ask
+      only for a rule the maintainer must decide: behavior, who may do what, what counts,
+      what is stored or shown to whom. Give options and your recommendation. Anything about
+      presentation (layout, which control, order, grouping, folding, wording, a warning
+      line) is not an ask: pick the best default and list it under Choices to confirm.
+      A question a ticket's Decisions already answer is settled.
+
+      STEP 3, with no ask: write the prompt. It stands alone: Claude Design sees nothing
+      else. Plain sentences, no marketing tone. In this order:
       1. The product in one sentence, and who uses these screens and why.
       2. The design system once: palette with hex values, type, control sizes, spacing and the
          accessibility floors, from the design doc.
@@ -89,9 +117,9 @@ nodes:
       6. Where tickets meet: each combination drawn as a state of its own.
       7. The copy, word for word from the tickets' Copy sections, grouped by screen.
       8. What to leave out: every ticket's Out of scope.
-      9. Choices to confirm: every decision ending "Confirm in design review." and every
-         wording difference, numbered, each with its ticket ids, its default and the
-         alternative, to show side by side.
+      9. Choices to confirm: every decision ending "Confirm in design review.", every
+         presentation default you picked, and every wording difference, numbered, each with
+         its ticket ids, its default and the alternative, to show side by side.
 
       Write it to $ARTIFACTS_DIR/design/design-prompt.md. If it runs past
       $INPUTS.max_prompt_words words, split it into parts by screen group instead:
@@ -100,26 +128,41 @@ nodes:
     output_format:
       type: object
       properties:
+        apply: { type: array, items: { type: string } }
         parts: { type: number }
         words: { type: number }
-        screens: { type: array, items: { type: string } }
         why: { type: string }
-      required: [parts, words, screens, why]
+      required: [apply, parts, words, why]
 
   - id: gate
     depends_on: [gather, merge]
     trigger_rule: none_failed_min_one_success
     script: |
       const g = $gather.output;
-      const m = g.count > 0 ? ($merge.output) : null;
-      const route = g.count === 0 ? "nothing" : (m && m.asks && m.asks.length ? "ask" : "check");
+      let route = g.route;
+      if (route === "merge") {
+        const m = $merge.output;
+        route = m.asks && m.asks.length ? "ask" : (m.apply && m.apply.length ? "apply" : "check");
+      }
       console.log(JSON.stringify({ route }));
     runtime: bun
     output_format:
       type: object
       properties:
-        route: { type: string, enum: [nothing, ask, check] }
+        route: { type: string, enum: [nothing, waiting, single, current, ask, apply, check] }
       required: [route]
+
+  - id: apply
+    depends_on: [gate]
+    when: "$gate.output.route == 'apply'"
+    script: design-apply
+    runtime: bun
+    timeout: 300000
+    output_format:
+      type: object
+      properties:
+        started: { type: array, items: { type: object } }
+      required: [started]
 
   - id: check
     depends_on: [gate]
@@ -132,14 +175,13 @@ nodes:
 
       Sources: every file in $ARTIFACTS_DIR/design/prompts/ and $ARTIFACTS_DIR/design/tickets/,
       the design system in $INPUTS.design_doc and the words in $INPUTS.vocabulary (skip a
-      setting that is empty or a file that does not exist). Decisions made on this scope:
-      $INPUTS.decisions
+      setting that is empty or a file that does not exist).
 
       Check that:
       - every screen and state each ticket's prompt or Copy names is drawn, tagged with the
         ticket;
       - every copy string appears word for word, or is listed as a wording choice;
-      - nothing contradicts a ticket's Decisions or the decisions above;
+      - nothing contradicts a ticket's Decisions;
       - every "Confirm in design review." decision is in the choices list;
       - the design system values match the design doc;
       - one cast is used throughout, with invented people only;
@@ -167,7 +209,7 @@ nodes:
       required: [docs]
 
   - id: result
-    depends_on: [gather, merge, gate, check, publish]
+    depends_on: [gather, merge, gate, apply, check, publish]
     trigger_rule: none_failed_min_one_success
     script: |
       const fs = require("node:fs");
@@ -175,13 +217,15 @@ nodes:
       const read = (f) => { try { return fs.readFileSync(`${dir}/${f}`, "utf8").trim(); } catch { return ""; } };
       const g = $gather.output;
       const route = ($gate.output).route;
-      const m = route === "nothing" ? null : ($merge.output);
+      const m = ["ask", "apply", "check"].includes(route) ? ($merge.output) : null;
       const published = read("published.json") ? JSON.parse(read("published.json")) : null;
+      const applied = read("applied.json") ? JSON.parse(read("applied.json")) : null;
       const parts = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^design-prompt(-\d+)?\.md$/.test(f)) : [];
       let stage, why;
-      if (route === "nothing") { stage = "nothing"; why = `No ticket in ${g.scope} is in the review state.`; }
-      else if (route === "ask") { stage = "asked"; why = `${m.asks.length} question(s) the tickets in ${g.scope} leave open between them.`; }
-      else if (published) { stage = "published"; why = `Posted to the Linear project: ${published.map((d) => `${d.title} ${d.url}`).join("; ")}. ${m.words} words, ${g.count} tickets.`; }
+      if (["nothing", "waiting", "single", "current"].includes(route)) { stage = route; why = g.why; }
+      else if (route === "ask") { stage = "asked"; why = `${m.asks.length} rule(s) the tickets in ${g.scope} leave open between them.`; }
+      else if (route === "apply") { stage = "applied"; why = `Answers go into ${applied.started.map((s) => s.ticket).join(", ")}; design runs again when those updates end.`; }
+      else if (published) { stage = "published"; why = `${g.scope} is ready for its mockup: ${published.map((d) => `${d.title} ${d.url}`).join("; ")}.`; }
       else if (parts.length && (process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Prompt written: ${parts.map((p) => `${dir}/${p}`).join(", ")}.`; }
       else { stage = "not-ready"; why = `The check could not fix everything. Read ${dir}/ and the check's list.`; }
       console.log(JSON.stringify({ stage, why, asks: route === "ask" ? m.asks : [] }));
@@ -189,6 +233,6 @@ nodes:
     output_format:
       type: object
       properties:
-        stage: { type: string, enum: [asked, nothing, published, drafted, not-ready] }
+        stage: { type: string, enum: [asked, applied, nothing, waiting, single, current, published, drafted, not-ready] }
         why: { type: string }
       required: [stage, why]

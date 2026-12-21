@@ -176,26 +176,35 @@ may change before anyone builds them.
    tickets, and point out where one ticket's answer changes another's. Answer per step 6.
 5. When each run ends `updated`, give one line per ticket: what changed and the defaults it
    marked "Confirm in design review". Its old description is in the run's `before.md`.
-6. When the batch is done and two or more of its tickets share a milestone in the review
-   state, start the design flow for that milestone (step 8).
+6. Nothing to start after the batch: each `updated` run starts design by itself (step 8).
 
 ## 8. One design prompt per milestone
 
-When several tickets of one milestone (or one project without milestones) wait in the
-review state, they get one mockup, made from one merged prompt. Run on request ("make the
-design prompt for milestone 2") and at the end of a refresh:
+Design runs by itself. Every shape run that ends `filed` or `updated` starts it on that
+ticket's milestone (or its project, when it has none). Its first step is a script with no
+model: it stops in seconds when the ticket is not in the review state, when another ticket
+of the milestone still has a shape run open or a question, when fewer than two tickets
+need a mockup, or when the posted prompt is newer than every ticket. So the last ticket of
+a milestone to settle is the one that merges.
+
+The merge asks the user only for a rule the tickets leave open between them: behavior,
+who may do what, what counts, what is stored or shown. Layout, controls, order and
+wording are defaults it lists under Choices to confirm. Answer its questions as in step 6.
+The answers go into the tickets first: design starts one shape update run per ticket they
+change, with a decision record for each, and the end of the last of those runs starts
+design again, which then publishes. The user is reached only for questions, and for the
+final link.
+
+It posts the prompt as a document on the Linear project, "Design prompt: <milestone>",
+which nothing syncs to GitHub, and replaces that document's text on a later run. Past the
+`max_prompt_words` setting it splits the prompt into parts by screen group. When design
+ends `published`, tell the user the document's URL; they paste it into Claude Design. Each
+ticket keeps its own prompt comment for the build. `waiting`, `single`, `current` and
+`nothing` ends need no word to the user.
+
+To run it by hand, for a milestone whose tickets did not come through shape:
 
 ```bash
 archon workflow run --workflow design --project <project key> --item design-<milestone slug> \
   --input project="<Linear project>" --input milestone="<milestone name>" --json
 ```
-
-Design merges the tickets' own prompts: the design system, frames and one sample cast
-stated once, screens grouped by where they appear and tagged with their tickets, the places
-tickets meet drawn as states, and one numbered list of choices to confirm. It asks the user
-every question the tickets leave open between them; answer as in step 6. It posts the
-prompt as a document on the Linear project, "Design prompt: <milestone>", which nothing
-syncs to GitHub, and replaces that document's text on a later run. Past the
-`max_prompt_words` setting it splits the prompt into parts by screen group. Tell the user
-the document's URL; they paste it into Claude Design. Each ticket keeps its own prompt
-comment for the build.

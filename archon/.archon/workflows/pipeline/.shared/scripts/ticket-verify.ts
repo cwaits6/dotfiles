@@ -58,6 +58,6 @@ if (designPrompt) {
   }
 }
 
-const out = { ok: problems.length === 0, problems };
+const out = { ok: problems.length === 0, problems, project: live.project ?? "", milestone: live.milestone ?? "", state: live.state };
 await Bun.write(`${dir}/verify.json`, JSON.stringify(out, null, 2));
 console.log(JSON.stringify(out));
