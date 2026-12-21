@@ -19,12 +19,12 @@ const meta: any = await Bun.file(`${dir}/ticket.json`).json().catch(() => null);
 if (!md.trim()) errors.push("ticket.md is missing or empty");
 if (!meta) errors.push("ticket.json is missing or not valid JSON");
 
-// Sections: `## Name`, plus the collapsible `>>> Agent notes` block.
+// Sections: `## Name`, plus the collapsible `>>> Agent notes` block, which Linear stores as `+++`.
 const found: { name: string; start: number }[] = [];
 const lines = md.split("\n");
 lines.forEach((l, i) => {
   const h = l.match(/^##\s+(.+?)\s*$/);
-  const c = l.match(/^>>>\s+(.+?)\s*$/);
+  const c = l.match(/^(?:>>>|\+\+\+)\s+(.+?)\s*$/);
   if (h) found.push({ name: h[1], start: i });
   else if (c) found.push({ name: c[1], start: i });
 });
@@ -45,7 +45,7 @@ let fence = false;
 lines.forEach((raw, i) => {
   if (/^\s*```/.test(raw)) fence = !fence;
   // The writing rules are for people: Copy holds the app's own words, Agent notes are for the build.
-  if (fence || ["Copy", "Agent notes"].includes(sectionOf(i)) || /^\s*\|/.test(raw) || /^#|^>>>/.test(raw)) return;
+  if (fence || ["Copy", "Agent notes"].includes(sectionOf(i)) || /^\s*\|/.test(raw) || /^#|^>>>|^\+\+\+/.test(raw)) return;
   const text = raw.replace(/`[^`]*`/g, "X").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*([-*]|\d+\.)\s+(\[ \]\s+)?/, "");
   for (const s of text.split(/(?<=[.!?:])\s+/)) {
     const words = s.trim().split(/\s+/).filter(Boolean).length;
