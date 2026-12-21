@@ -199,7 +199,7 @@ It posts the prompt as a document on the Linear project, "Design prompt: <milest
 which nothing syncs to GitHub, replaces that document's text on a later run, and removes
 any old per-ticket prompt comments. A ticket in no project gets its prompt as a comment. Past the
 `max_prompt_words` setting it splits the prompt into parts by screen group. When design
-ends `published`, tell the user the document's URL; they paste it into Claude Design. `waiting`, `current` and `nothing` ends need no word to the user.
+ends `published`, build the mockup (step 9); the user does not paste anything. `waiting`, `current` and `nothing` ends need no word to the user.
 
 To run it by hand, for a milestone whose tickets did not come through shape:
 
@@ -207,3 +207,35 @@ To run it by hand, for a milestone whose tickets did not come through shape:
 archon workflow run --workflow design --project <project key> --item design-<milestone slug> \
   --input project="<Linear project>" --input milestone="<milestone name>" --json
 ```
+
+## 9. Build the mockup
+
+Claude Design is the Design artifact type, and only an interactive session has the artifacts
+tools: an Archon node runs headless and cannot make one. So this session builds the canvas,
+right after design ends `published`, with no word from the user:
+
+1. Read the posted prompt: the run's `design/design-prompt*.md` artifacts (the Linear
+   document holds the same text).
+2. Hand the build to one subagent (general-purpose), so the canvas source stays out of this
+   session. Its brief: the prompt files' paths; make one canvas from the Design type
+   (`guide` with intent design gives its slug) titled "<milestone or ticket>: mockup";
+   follow the type's instructions in full, including the design system check (use a
+   Design System artifact the repo's design doc matches if one is listed, else the design
+   doc's colors and type); one page per screen group, artboards tagged with ticket ids,
+   the cast and copy exactly as the prompt gives them, and one note listing the Choices to
+   confirm, numbered as in the prompt; check the canvas before reporting; report the
+   canvas link and anything it could not draw.
+3. Give the user the canvas link in chat, with the numbered choices to confirm. Never put
+   the link in Linear: not in a ticket, a comment or a project document.
+4. The user's review is the last step before Todo. Each choice they settle, and each change
+   they ask for on the canvas, is a decision: send them to design as answers (`workflow
+   answer` on design's ask if one is open, else a design run with `--input-file
+   decisions=`), which writes them into the tickets through shape. A canvas change
+   alone, with no ticket change, is edited on the canvas by the subagent.
+5. When the tickets carry every decision and the user approves the canvas, the milestone
+   is groomed: the user moves its tickets to Todo.
+
+When no session is open as design publishes, build the canvas the next time one starts:
+`archon workflow runs --all --json` lists design runs that ended `published`; build each
+one that has no canvas yet (list_artifacts with query "<milestone or ticket>: mockup").
+
