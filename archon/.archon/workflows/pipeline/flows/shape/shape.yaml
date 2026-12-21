@@ -64,7 +64,7 @@ nodes:
       decisions above instead of starting again: $INPUTS.prior
 
       1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md), the ticket rules in
-         $INPUTS.ticket_rules and the product words in $INPUTS.vocabulary (skip a file that
+         $INPUTS.ticket_rules and the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that
          does not exist).
       2. Read Linear with the pack's read-only CLI. It prints JSON.
          - `bun "$PACK_DIR/.shared/scripts/linear.ts" team $INPUTS.linear_team` for states,
@@ -80,18 +80,18 @@ nodes:
          agent instructions protect, such as access control or data isolation.
       4. Write $ARTIFACTS_DIR/shape/research.md (mkdir -p). Give it one heading per ticket
          section in $INPUTS.ticket_rules, with the facts for that section, and these extra
-         headings: Labels (Type, Surface and Risk labels, from the team's label list),
+         headings: Labels (from the team's label list, as the ticket rules pick them),
          Project (an open project the ticket advances, or none), Status (the team state a new
-         ticket goes to under the rules: a ticket that adds a screen or a visible feature
-         goes to a design-review state when the team has one, others to Backlog), Blocked by
+         ticket goes to: when the review state "$INPUTS.review_state" is not empty, a ticket
+         that adds or changes a screen goes there; every other ticket goes to Backlog), Blocked by
          and Related (ticket ids, with why), and Split (whether this is more than one ticket).
 
       Then decide:
       - duplicate_of: the id of an existing open or done ticket that already does this, and
         needs no change, else "".
-      - update_of: the id of an open ticket that is not started (Backlog, Triage, Todo or a
-        design-review state) and covers the same feature, but must change to fit this idea or
+      - update_of: the id of an open ticket that is not started (Backlog, Triage or Todo) and covers the same feature, but must change to fit this idea or
         its decisions, else "". The run then rewrites that ticket instead of creating one.
+        The review state, when set, also counts as not started.
         Never name a started, done or canceled ticket: a change to one is a new ticket that
         relates to it.
       - size: "small" when the change is one area, adds no new concept and needs no product
@@ -144,7 +144,7 @@ nodes:
             Write one Linear ticket. Do not edit code, commit, or create anything in Linear.
 
             Read first, and follow exactly: the ticket template and writing rules in
-            $INPUTS.ticket_rules, the product words in $INPUTS.vocabulary (skip a file that does
+            $INPUTS.ticket_rules, the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does
             not exist), and the research in $ARTIFACTS_DIR/shape/research.md.
             The idea, or the path of its decision record (read the file again now; it may have
             changed since research, and where it differs from research.md, the file wins):
@@ -180,7 +180,7 @@ nodes:
             - Use the vocabulary's words, one word for one meaning.
 
             Write $ARTIFACTS_DIR/shape/ticket.json:
-            {"title": "...", "labels": ["<Type>", "<Surface>", ...], "project": "<name or null>",
+            {"title": "...", "labels": ["<label>", ...], "project": "<name or null>",
              "state": "<team state>", "priority": 0, "blocked_by": ["<ID>"], "related": ["<ID>"],
              "update": "<the id being updated, or empty>", "remove_labels": ["<label>"]}
             Labels, project and state must exist in the team (research.md lists them). When
@@ -215,7 +215,7 @@ nodes:
 
             Read: $ARTIFACTS_DIR/shape/ticket.md, $ARTIFACTS_DIR/shape/ticket.json, the research
             in $ARTIFACTS_DIR/shape/research.md, the ticket rules in $INPUTS.ticket_rules, and
-            the product words in $INPUTS.vocabulary (skip a file that does not exist), and the
+            the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does not exist), and the
             idea or the decision record at this path, read now: $INPUTS.idea
             When ticket.json names a ticket to update, read it with
             `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>`: a fact it holds that the draft
@@ -251,7 +251,7 @@ nodes:
             - minor: wording, a sentence over the limit, a fact written twice, a note that
               could be more precise, and a product choice that has a reasonable default. For a
               choice, name the default; the next step writes it into the ticket and, for a
-              design-review ticket, the design prompt lists it as a choice to confirm.
+              ticket in the review state, the design prompt lists it as a choice to confirm.
             mkdir -p $ARTIFACTS_DIR/shape, then write exactly `pass` or `fail` to
             $ARTIFACTS_DIR/shape/verdict. Pass when no finding is blocking.
           output_format:
@@ -273,7 +273,7 @@ nodes:
 
       For a product choice the reviewer gave a default for, write the default into the
       ticket as a decision dated today, ending with "Confirm in design review." when
-      ticket.json's state is a design-review state.
+      ticket.json's state is "$INPUTS.review_state" and that is not empty.
       Then run `bun "$PACK_DIR/.shared/scripts/ticket-lint.ts"` and fix every error it prints.
       When there is nothing to fix, change nothing.
     output_format:
@@ -287,13 +287,14 @@ nodes:
     when: "$rounds.output.verdict == 'pass'"
     model: large
     prompt: |
-      Read $ARTIFACTS_DIR/shape/ticket.json. If its "state" is not a design-review state
-      (its name does not contain "design"), write nothing and answer {"written": false}.
+      The review state is "$INPUTS.review_state". Read $ARTIFACTS_DIR/shape/ticket.json. If
+      the review state is empty, or the ticket's "state" is not that state (ignore case),
+      write nothing and answer {"written": false}.
 
       Otherwise write $ARTIFACTS_DIR/shape/design-prompt.md: one prompt the maintainer pastes
       into Claude Design to make the mockup for this ticket. Do not edit code or Linear.
       Read: $ARTIFACTS_DIR/shape/ticket.md, $ARTIFACTS_DIR/shape/research.md, the design system
-      in $INPUTS.design_doc and the product words in $INPUTS.vocabulary (skip a file that does
+      in $INPUTS.design_doc and the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does
       not exist), and the current screens the ticket changes, in the code.
 
       The prompt stands alone: Claude Design sees nothing else. Write it in plain sentences,

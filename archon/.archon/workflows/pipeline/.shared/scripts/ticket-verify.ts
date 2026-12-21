@@ -8,7 +8,7 @@ const filed: any = await Bun.file(`${dir}/filed.json`).json();
 const meta: any = await Bun.file(`${dir}/ticket.json`).json();
 const draft = await Bun.file(`${dir}/ticket.md`).text();
 const designPrompt = (await Bun.file(`${dir}/design-prompt.md`).text().catch(() => "")).trim();
-const launch = (process.env.INPUTS_LAUNCH_LABELS || "next-release").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+const launch = (process.env.INPUTS_LAUNCH_LABELS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 const live = await getIssue(filed.id);
 const problems: string[] = [];

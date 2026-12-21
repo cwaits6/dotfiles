@@ -85,9 +85,16 @@ pass-cli logout                                    # leave only the agent logged
 Set up once per repo:
 
 ```bash
-# .archon/packs/pipeline.yaml in the repo (or pass --input linear_team=<KEY> per run)
+# .archon/packs/pipeline.yaml on the repo's main branch. Only linear_team is required;
+# every other setting is optional and empty by default (see .pack/pack.yaml).
 #   settings:
 #     linear_team: <KEY>
+#     ticket_rules: <file with the ticket template and writing rules>
+#     vocabulary: <file with the product's words>
+#     design_doc: <file with the design system>
+#     review_state: <team state for tickets that need a mockup first>
+#     launch_labels: <comma-separated labels that start a build>
+#     migrations_dir: <folder of database migrations>
 archon pack bindings pipeline --repo github.com/<owner>/<repo> \
   --run-as "$(archon trigger whoami --json | jq -r .runAsUserId)" --apply
 ```

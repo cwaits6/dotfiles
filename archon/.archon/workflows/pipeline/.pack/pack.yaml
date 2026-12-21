@@ -8,13 +8,13 @@ inputs:
     section: Linear
     default: ""
   ticket_rules:
-    description: The repo file that defines the ticket template and writing rules.
+    description: The repo file that defines the ticket template and writing rules. Empty when the project has none.
     section: Tickets
-    default: docs/contributing/issues-and-prs.md
+    default: ""
   vocabulary:
     description: The repo file that defines the product's words. Empty when the project has none.
     section: Tickets
-    default: CONTEXT.md
+    default: ""
   sections:
     type: list
     description: The ticket's sections, in order.
@@ -28,12 +28,20 @@ inputs:
   design_doc:
     description: The repo file that defines the brand and design system, for the design prompt. Empty when the project has none.
     section: Tickets
-    default: docs/design/DESIGN.md
+    default: ""
+  review_state:
+    description: The team state for a ticket that changes a screen and needs a mockup before it is built. Shape files such tickets there with a design prompt. Empty files every ticket in Backlog and writes no design prompt.
+    section: Tickets
+    default: ""
+  migrations_dir:
+    description: The repo folder of database migrations, so the lint can tell an existing migration from a planned one. Empty tries migrations and db/migrations.
+    section: Tickets
+    default: ""
   launch_labels:
     type: list
-    description: Labels that start a build when a ticket is in Todo. The file step refuses to add them.
+    description: Labels that start a build when a ticket is in Todo. The file and verify steps refuse them on a ticket shape writes.
     section: Tickets
-    default: next-release
+    default: ""
   max_sentence_words:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets

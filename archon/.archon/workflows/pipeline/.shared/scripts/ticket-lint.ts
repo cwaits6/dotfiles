@@ -60,7 +60,7 @@ lines.forEach((raw, i) => {
 // An existing migration is a fair reference; a file name that does not exist yet is a
 // plan for one, and the order of new migrations is worked out when a run starts.
 const { existsSync, readdirSync } = await import("node:fs");
-const migDir = ["supabase/migrations", "migrations", "db/migrations"].find((d) => existsSync(d));
+const migDir = [process.env.INPUTS_MIGRATIONS_DIR?.trim(), "migrations", "db/migrations"].find((d) => d && existsSync(d));
 const existing = new Set(migDir ? readdirSync(migDir) : []);
 for (const m of md.matchAll(/\b\d{14}_[a-z0-9_]+\.sql\b/gi)) {
   if (!existing.has(m[0])) errors.push(`run coordination in the ticket: names a new migration file ${m[0]}`);

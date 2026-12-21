@@ -15,8 +15,9 @@ const meta: any = await Bun.file(`${dir}/ticket.json`).json();
 
 // Todo and the launch label are the maintainer's word to build and merge. Shape files
 // only into states before that, and never adds a launch label.
-const ALLOWED_STATES = ["backlog", "triage", "design review"];
-const LAUNCH_LABELS = (process.env.INPUTS_LAUNCH_LABELS || "next-release")
+const REVIEW_STATE = (process.env.INPUTS_REVIEW_STATE || "").trim().toLowerCase();
+const ALLOWED_STATES = ["backlog", "triage", ...(REVIEW_STATE ? [REVIEW_STATE] : [])];
+const LAUNCH_LABELS = (process.env.INPUTS_LAUNCH_LABELS || "")
   .split(",")
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);

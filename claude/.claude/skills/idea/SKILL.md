@@ -132,7 +132,7 @@ archon workflow attention --watch --json
   (`duplicate`), or the draft path (`drafted`). For `unverified`, the ticket was written but
   Linear does not match the draft: the result lists each difference; fix it in Linear or
   start shape again on the same item, and tell the user which. When the result says the ticket needs a Claude
-  Design mockup, add that to the push: "<title>: in Design Review, Claude Design prompt is on
+  Design mockup, add that to the push: "<title>: in <review state>, Claude Design prompt is on
   the ticket". The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
@@ -140,7 +140,7 @@ archon workflow attention --watch --json
 
 ## 7. Refresh existing tickets
 
-`/idea refresh <ticket ids or a range, e.g. T42-543..549>` rewrites tickets written before
+`/idea refresh <ticket ids or a range, e.g. ENG-12..18>` rewrites tickets written before
 the current template, in place, with shape's update mode. Refresh just in time: the tickets
 about to be built, not a whole backlog, since each run costs one shape run and later tickets
 may change before anyone builds them.
