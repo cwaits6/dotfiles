@@ -57,8 +57,15 @@ lines.forEach((raw, i) => {
 });
 
 // Run coordination belongs to the workflow, never to the ticket.
+// An existing migration is a fair reference; a file name that does not exist yet is a
+// plan for one, and the order of new migrations is worked out when a run starts.
+const { existsSync, readdirSync } = await import("node:fs");
+const migDir = ["supabase/migrations", "migrations", "db/migrations"].find((d) => existsSync(d));
+const existing = new Set(migDir ? readdirSync(migDir) : []);
+for (const m of md.matchAll(/\b\d{14}_[a-z0-9_]+\.sql\b/gi)) {
+  if (!existing.has(m[0])) errors.push(`run coordination in the ticket: names a new migration file ${m[0]}`);
+}
 const coordination: [RegExp, string][] = [
-  [/\b\d{14}_[a-z0-9_]+\.sql\b/i, "names a migration file"],
   [/migration slot/i, "mentions the migration slot"],
   [/\bwait (for|until) (branch|the branch|pr|#\d+)/i, "tells the run to wait for another branch"],
 ];
