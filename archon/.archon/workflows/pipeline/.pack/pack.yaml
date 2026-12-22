@@ -117,8 +117,8 @@ bindings:
       decisions: { item: answers }
 
   # The front of delivery. Every 5 minutes intake asks Linear for ready tickets and starts
-  # their builds; a pass with nothing to start ends in seconds with no model. It starts
-  # nothing until mode is set to start, so the timer can run while the flow is tested.
+  # their builds; a pass with nothing to start ends in seconds with no model. Set mode to
+  # list to pause delivery: the timer then only reports what it would start.
   intake-every-5-minutes:
     workflow: intake
     resource: intake
@@ -127,7 +127,7 @@ bindings:
     schedule:
       interval_seconds: 300
     inputs:
-      mode: list
+      mode: start
 
   # The deliver chain. Each stage starts the next in the same worktree and item, so a
   # ticket keeps one branch and one store of working files from plan to merge. An

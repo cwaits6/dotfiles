@@ -82,6 +82,8 @@ nodes:
       Agent notes (names of new tables, functions or triggers, statement order, test lists)
       as a suggestion: use it when it is still the best way, and say in plan.md where you
       chose another. Never trade away a behavior, an access rule or a copy string for it.
+      A ticket reaches this stage only after its design review, so a line still marked
+      "Confirm in design review" is confirmed as written.
 
       1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
          import, including untracked local ones such as AGENTS.local.md) and every
