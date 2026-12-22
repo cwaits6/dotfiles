@@ -14,7 +14,7 @@ const todo = env("INPUTS_TODO_STATE") || "Todo";
 const labels = env("INPUTS_LAUNCH_LABELS").split(",").map((l) => l.trim()).filter(Boolean);
 const migrations = env("INPUTS_MIGRATIONS_DIR") || "supabase/migrations";
 const mode = env("INPUTS_MODE") || "list";
-const build = env("INPUTS_BUILD_WORKFLOW") || "ship-coderabbit";
+const build = env("INPUTS_BUILD_WORKFLOW") || "deliver";
 const maxOpen = Number(env("INPUTS_MAX_OPEN") || "2");
 const only = env("INPUTS_ONLY").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 
