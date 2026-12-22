@@ -4,11 +4,9 @@
 // ticket that blocks it is done, and no deliver run was ever started on it (a failed run
 // waits for the maintainer in `workflow runs --open`, never a retry). The exception is a
 // plan that stopped for something that has now happened: shape wrote its answers into the
-// ticket, or the pull requests it waited for closed or were set aside (idle-pr.ts). It starts again in its worktree. A
+// ticket. It starts again in its worktree. A
 // ticket labelled migration also waits while the migration slots are full.
 import { execFileSync } from "node:child_process";
-import { isDocsPage } from "../docs-page.ts";
-import { isIdlePr } from "../idle-pr.ts";
 import { getIssue, listIssues } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/intake`;
@@ -19,7 +17,7 @@ const labels = env("INPUTS_LAUNCH_LABELS").split(",").map((l) => l.trim()).filte
 const migrations = env("INPUTS_MIGRATIONS_DIR") || "supabase/migrations";
 const mode = env("INPUTS_MODE") || "list";
 const build = env("INPUTS_BUILD_WORKFLOW") || "plan";
-const maxOpen = Number(env("INPUTS_MAX_OPEN") || "6");
+const maxOpen = Number(env("INPUTS_MAX_OPEN") || "5");
 const migrationSlots = Number(env("INPUTS_MIGRATION_SLOTS") || "1");
 const only = env("INPUTS_ONLY").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 
@@ -90,20 +88,8 @@ const again = async (id: string, last: any): Promise<{ go: boolean; why: string 
     if (shape?.status === "completed" && shape.outcome === "updated") return { go: true, why: "" };
     return { go: false, why: `its answers are not in the ticket yet (shape ${shape ? `${shape.outcome ?? shape.status}, run ${shape.id}` : "not started"})` };
   }
-  if (last.outcome === "waiting") {
-    let file = `${process.env.ARTIFACTS_DIR}/../${last.id}/waiting.json`;
-    if (!(await Bun.file(file).exists())) {
-      const wt = worktree(`feature/${id.toLowerCase()}`);
-      if (!wt) return { go: true, why: "" };
-      file = `${sh("git", ["rev-parse", "--absolute-git-dir"], wt)}/deliver/waiting.json`;
-    }
-    const open: any[] = [];
-    for (const w of (await Bun.file(file).json()) as any[]) {
-      if (!prs.some((p: any) => p.number === w.number) || !(w.files ?? []).some((f: string) => !isDocsPage(f))) continue;
-      if (!(await isIdlePr(w.number, home))) open.push(w);
-    }
-    return open.length ? { go: false, why: `waiting for ${open.map((w) => `#${w.number}`).join(", ")}` } : { go: true, why: "" };
-  }
+  // Left by plans from before tickets stopped waiting for pull requests on the same files.
+  if (last.outcome === "waiting") return { go: true, why: "" };
   return { go: false, why: `already started (${last.outcome ?? last.status}, run ${last.id})` };
 };
 

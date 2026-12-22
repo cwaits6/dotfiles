@@ -3,8 +3,7 @@ description: |
   The first deliver stage: ground one Linear ticket in the code on main and write the
   plan the build stage follows. The ticket is the whole work order. Ends "planned" (build
   starts in the same worktree), "done" (main already does what the ticket asks),
-  "waiting" (an open pull request changes the same files, docs pages and pull requests set aside with conflicts apart; intake starts plan again when
-  it merges), "asked" (a product decision the ticket leaves open) or "recorded" (shape
+  "asked" (a product decision the ticket leaves open) or "recorded" (shape
   is writing the answers into the ticket; intake starts plan again when it is updated).
   A fresh reviewer sorts plan's questions first: a low-risk one (.shared/low-risk.md) is
   settled with its recommended option and recorded the same way, marked "Decided by the
@@ -29,7 +28,7 @@ inputs:
     default: "[]"
     description: Answers to this stage's questions, as JSON. Bindings fill it.
 
-returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [planned, done, waiting, drafted, recorded] }
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [planned, done, drafted, recorded] }
 
 nodes:
   # Every deliver stage is its own run with its own artifacts folder; the ticket's working
@@ -131,14 +130,14 @@ nodes:
     script: |
       const p = $plan.output;
       const asks = p.asks || [];
-      const route = asks.length ? "ask" : (p.done ? "done" : "overlap");
+      const route = asks.length ? "ask" : (p.done ? "done" : "planned");
       await Bun.write(`${process.env.ARTIFACTS_DIR}/deliver/asks.json`, JSON.stringify(asks, null, 2));
       console.log(JSON.stringify({ route }));
     runtime: bun
     output_format:
       type: object
       properties:
-        route: { type: string, enum: [ask, done, overlap] }
+        route: { type: string, enum: [ask, done, planned] }
       required: [route]
 
   # The planner never rates its own question. A question nobody clears goes to the maintainer.
@@ -187,34 +186,20 @@ nodes:
         note: { type: string }
       required: [decided, run, asks, note]
 
-  - id: overlap
-    depends_on: [gate]
-    when: "$gate.output.route == 'overlap'"
-    script: plan-overlap
-    runtime: bun
-    timeout: 120000
-    output_format:
-      type: object
-      properties:
-        waiting: { type: array, items: { type: object } }
-      required: [waiting]
-
   - id: result
-    depends_on: [ticket, record, plan, gate, settle, overlap]
+    depends_on: [ticket, record, plan, gate, settle]
     trigger_rule: none_failed_min_one_success
     script: |
       const t = $ticket.output;
       const route = ([$gate.output][0] || {}).route;
       const rec = $record.output;
       const p = [$plan.output][0] || {};
-      const o = [$overlap.output][0] || { waiting: [] };
       const d = [$settle.output][0] || { asks: [] };
       let stage, why;
       if (rec.recording) { stage = "recorded"; why = `Shape run ${rec.run} is writing the answers into ${t.id}; intake starts plan again when it is updated.`; }
       else if (route === "ask" && d.decided) { stage = "recorded"; why = `Settled without the maintainer, low risk: ${d.note}. Shape run ${d.run} is writing it into ${t.id}; intake starts plan again when it is updated.`; }
       else if (route === "ask") { stage = "asked"; why = `${d.asks.length} product decision(s) ${t.id} leaves open.`; }
       else if (route === "done") { stage = "done"; why = `Main already does what ${t.id} asks: ${p.why}`; }
-      else if (o.waiting.length) { stage = "waiting"; why = `${t.id} changes files open pull requests change: ${o.waiting.map((w) => `#${w.number} (${w.files.join(", ")})`).join("; ")}.`; }
       else if ((process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Plan written: ${process.env.ARTIFACTS_DIR}/deliver/plan.md.`; }
       else { stage = "planned"; why = `${t.id} planned: ${p.pr_title}.`; }
       console.log(JSON.stringify({ stage, why, asks: stage === "asked" ? d.asks : [] }));
@@ -222,6 +207,6 @@ nodes:
     output_format:
       type: object
       properties:
-        stage: { type: string, enum: [asked, done, waiting, drafted, planned, recorded] }
+        stage: { type: string, enum: [asked, done, drafted, planned, recorded] }
         why: { type: string }
       required: [stage, why]

@@ -6,7 +6,7 @@ description: |
   labelled migration also waits while migration_slots branches with migrations are
   open, and at most max_open tickets are in delivery at once. A failed build is never started
   again here; it waits for the maintainer. A plan that stopped to have its answers written
-  into the ticket, or to wait for another pull request, starts again once that is done.
+  into the ticket starts again once that is done.
 
   No model: a pass with nothing to start ends in seconds, so the binding
   intake-every-5-minutes runs it on a timer. Each ready ticket starts plan on the
@@ -33,7 +33,7 @@ inputs:
     default: plan
     description: The first deliver stage, started on each ready ticket with the ticket id.
   max_open:
-    default: "6"
+    default: "5"
     description: The most tickets in delivery at once.
 
 returns: { node: result, outcome: stage, summary: why, ends: [started, idle, listed] }
