@@ -62,7 +62,12 @@ if (home) {
     if (i.id === ticket) continue;
     let runs: any[] = [];
     try { runs = archon(["workflow", "runs", "--item", `update-${i.id.toLowerCase()}`], home).runs ?? []; }
-    catch { await done("waiting", `Could not read ${i.id}'s shape runs; the next shape end starts design again.`); }
+    catch (e: any) {
+      // A ticket shape never updated has no item: that is an empty history, not a failed read.
+      let missing = false;
+      try { missing = JSON.parse(String(e.stdout)).error === "not_found"; } catch {}
+      if (!missing) await done("waiting", `Could not read ${i.id}'s shape runs; the next shape end starts design again.`);
+    }
     const last = runs.filter((r) => r.workflow === "shape").sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? "")).pop();
     if (last && (!["completed", "failed", "cancelled"].includes(last.status) || last.outcome === "asked")) {
       await done("waiting", `${i.id} still has a shape run ${last.outcome === "asked" ? "waiting on a question" : "open"}; its end starts design again.`);
