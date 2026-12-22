@@ -4,8 +4,11 @@ description: |
   plan the build stage follows. The ticket is the whole work order. Ends "planned" (build
   starts in the same worktree), "done" (main already does what the ticket asks),
   "waiting" (an open pull request changes the same files, docs pages aside; intake starts plan again when
-  it merges) "asked" (a product decision the ticket leaves open) or "recorded" (shape
+  it merges), "asked" (a product decision the ticket leaves open) or "recorded" (shape
   is writing the answers into the ticket; intake starts plan again when it is updated).
+  A fresh reviewer sorts plan's questions first: a low-risk one (.shared/low-risk.md) is
+  settled with its recommended option and recorded the same way, marked "Decided by the
+  pipeline"; every other one goes to the maintainer.
 
   Started by intake on the item deliver-<ticket>, on the branch feature/<ticket> cut from
   main. By hand: --item deliver-<ticket> --branch feature/<ticket> --input ticket=<ID>.
@@ -127,7 +130,9 @@ nodes:
     depends_on: [plan]
     script: |
       const p = $plan.output;
-      const route = p.asks && p.asks.length ? "ask" : (p.done ? "done" : "overlap");
+      const asks = p.asks || [];
+      const route = asks.length ? "ask" : (p.done ? "done" : "overlap");
+      await Bun.write(`${process.env.ARTIFACTS_DIR}/deliver/asks.json`, JSON.stringify(asks, null, 2));
       console.log(JSON.stringify({ route }));
     runtime: bun
     output_format:
@@ -135,6 +140,52 @@ nodes:
       properties:
         route: { type: string, enum: [ask, done, overlap] }
       required: [route]
+
+  # The planner never rates its own question. A question nobody clears goes to the maintainer.
+  - id: rules
+    depends_on: [gate]
+    when: "$gate.output.route == 'ask'"
+    bash: cp "$PACK_DIR/.shared/low-risk.md" "$ARTIFACTS_DIR/deliver/low-risk.md"
+
+  - id: risk
+    depends_on: [rules]
+    model: large
+    context: fresh
+    prompt: |
+      Another agent planned a ticket and left questions for the maintainer. Decide, for each
+      one, whether it is low risk enough to settle with its recommended option and no
+      maintainer. Do not edit code, answer the questions or change anything but risk.json.
+
+      The rules, all binding: $ARTIFACTS_DIR/deliver/low-risk.md
+      The questions, in order: $ARTIFACTS_DIR/deliver/asks.json
+      The ticket: $ARTIFACTS_DIR/deliver/ticket.md
+      The plan: $ARTIFACTS_DIR/deliver/plan.md
+
+      Check each rule yourself against the ticket and the code; do not take the question's
+      own account of the options, costs or risks as fact. Try to find the rule that fails.
+      Judge each question alone, by its number in the list, starting at 1.
+
+      Write $ARTIFACTS_DIR/deliver/risk.json:
+      {"verdicts": [{"question": 1, "low_risk": true|false,
+        "settled_by": "the ticket section, repo rule or existing behavior that settles it, with its file; empty when not low risk",
+        "why": "the rule that fails, or why none does"}]}
+
+  - id: settle
+    depends_on: [gate, risk]
+    when: "$gate.output.route == 'ask'"
+    # Runs when risk failed (then every question is asked), not when gate was skipped.
+    trigger_rule: one_success
+    script: plan-settle
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        decided: { type: boolean }
+        run: { type: string }
+        asks: { type: array, items: { type: object } }
+        note: { type: string }
+      required: [decided, run, asks, note]
 
   - id: overlap
     depends_on: [gate]
@@ -149,7 +200,7 @@ nodes:
       required: [waiting]
 
   - id: result
-    depends_on: [ticket, record, plan, gate, overlap]
+    depends_on: [ticket, record, plan, gate, settle, overlap]
     trigger_rule: none_failed_min_one_success
     script: |
       const t = $ticket.output;
@@ -157,14 +208,16 @@ nodes:
       const rec = $record.output;
       const p = [$plan.output][0] || {};
       const o = [$overlap.output][0] || { waiting: [] };
+      const d = [$settle.output][0] || { asks: [] };
       let stage, why;
       if (rec.recording) { stage = "recorded"; why = `Shape run ${rec.run} is writing the answers into ${t.id}; intake starts plan again when it is updated.`; }
-      else if (route === "ask") { stage = "asked"; why = `${p.asks.length} product decision(s) ${t.id} leaves open.`; }
+      else if (route === "ask" && d.decided) { stage = "recorded"; why = `Settled without the maintainer, low risk: ${d.note}. Shape run ${d.run} is writing it into ${t.id}; intake starts plan again when it is updated.`; }
+      else if (route === "ask") { stage = "asked"; why = `${d.asks.length} product decision(s) ${t.id} leaves open.`; }
       else if (route === "done") { stage = "done"; why = `Main already does what ${t.id} asks: ${p.why}`; }
       else if (o.waiting.length) { stage = "waiting"; why = `${t.id} changes files open pull requests change: ${o.waiting.map((w) => `#${w.number} (${w.files.join(", ")})`).join("; ")}.`; }
       else if ((process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Plan written: ${process.env.ARTIFACTS_DIR}/deliver/plan.md.`; }
       else { stage = "planned"; why = `${t.id} planned: ${p.pr_title}.`; }
-      console.log(JSON.stringify({ stage, why, asks: route === "ask" ? p.asks : [] }));
+      console.log(JSON.stringify({ stage, why, asks: stage === "asked" ? d.asks : [] }));
     runtime: bun
     output_format:
       type: object

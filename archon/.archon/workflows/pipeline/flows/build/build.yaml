@@ -26,6 +26,7 @@ nodes:
       S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
       [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
       rm -f "$S/verdict" "$S/review.md" "$S/blocked.md"
+      cp "$PACK_DIR/.shared/low-risk.md" "$S/low-risk.md"
 
   - id: build
     depends_on: [store]
@@ -63,9 +64,12 @@ nodes:
             5. Commit in the repo's commit convention, with the sign-off it requires. Do not
                push or open a pull request; the next steps do.
 
-            Never force-push, rebase or amend a commit. If a decision only the maintainer
-            can make blocks the work, write the question, with your recommendation, to
-            $ARTIFACTS_DIR/deliver/blocked.md and stop.
+            Never force-push, rebase or amend a commit. If a product decision the ticket leaves
+            open turns up, read $ARTIFACTS_DIR/deliver/low-risk.md. When every rule in it holds,
+            take the option you would recommend and add it to the end of plan.md under
+            "Decided without asking": the question, the choice and what settles it. Otherwise,
+            or for any other decision only the maintainer can make, write the question, with
+            your recommendation, to $ARTIFACTS_DIR/deliver/blocked.md and stop.
 
         - id: review
           depends_on: [implement]
@@ -88,7 +92,11 @@ nodes:
                justifies it. Check the repo's hard rules. Look for real bugs: wrong
                behavior, unhandled errors, edits outside the ticket, tests that pass
                without the change.
-            6. If $ARTIFACTS_DIR/deliver/blocked.md exists, set not-ready and repeat its
+            6. Check each choice under "Decided without asking" in plan.md, and any product
+               choice the change makes without saying so, against
+               $ARTIFACTS_DIR/deliver/low-risk.md. When a rule fails, write the question to
+               $ARTIFACTS_DIR/deliver/blocked.md with your recommendation.
+            7. If $ARTIFACTS_DIR/deliver/blocked.md exists, set not-ready and repeat its
                question as your finding.
 
             Write exactly `ready` or `not-ready` to $ARTIFACTS_DIR/deliver/verdict and your
@@ -129,7 +137,9 @@ nodes:
          the checks that were run with their results.
       3. Follow the repo's rules for PR bodies: no session links, no comparisons with other
          products, no AI attribution lines.
-      4. When the reviewer verdict below is false, add a section "Not ready" quoting
+      4. When plan.md has "Decided without asking", add a section with that title listing
+         each question, the choice and what settled it.
+      5. When the reviewer verdict below is false, add a section "Not ready" quoting
          $ARTIFACTS_DIR/deliver/review.md and, if it exists, $ARTIFACTS_DIR/deliver/blocked.md.
 
       Reviewer verdict ready: $verdict.output.ready
