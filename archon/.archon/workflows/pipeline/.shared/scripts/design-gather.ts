@@ -7,7 +7,7 @@
 //   merge    collect the tickets for the merge
 // A ticket in no project is its own scope; its prompt goes on the ticket as a comment.
 import { execFileSync } from "node:child_process";
-import { getIssue, issuesInScope, listComments, projectDocument } from "../linear.ts";
+import { getIssue, issuesInScope, listComments, projectDocumentParts } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/design`;
 const env = (k: string) => process.env[k]?.trim() ?? "";
@@ -70,12 +70,21 @@ if (home) {
   }
 }
 
-// The posted prompt is current when it is newer than every ticket in scope.
-const posted = project
-  ? await projectDocument(project, title).catch(() => null)
-  : (await listComments(ticket)).filter((c) => !c.reply && c.body.startsWith(MARK)).map((c) => ({ url: inReview[0].url, updatedAt: c.updated })).pop() ?? null;
+// The posted prompt: the project documents (one per part), or the ticket's marked comment.
+// It is current when it is older than no ticket in scope.
+const parts: { url: string; updatedAt: string; content: string }[] = project
+  ? await projectDocumentParts(project, title).catch(() => [])
+  : (await listComments(ticket)).filter((c) => !c.reply && c.body.startsWith(MARK))
+      .map((c) => ({ url: inReview[0].url, updatedAt: c.updated, content: c.body.split("\n---\n").slice(1).join("\n---\n").trim() })).slice(-1);
+const postedAt = parts.map((p) => p.updatedAt).sort()[0] ?? "";
 const newest = inReview.map((i) => i.updatedAt).sort().pop() ?? "";
-if (posted && posted.updatedAt > newest && !decisions.length) await done("current", `${title} is newer than every ticket: ${posted.url}`);
+if (parts.length && postedAt > newest && !decisions.length) await done("current", `${title} is newer than every ticket: ${parts[0].url}`);
+
+// A posted prompt is the base of the next one: the merge revises it in place, so the cast,
+// the wording and the numbering stay what the mockup was built from.
+for (const [n, p] of parts.entries()) {
+  await Bun.write(`${dir}/previous/design-prompt${parts.length > 1 ? `-${n + 1}` : ""}.md`, `${p.content.trim()}\n`);
+}
 
 const tickets: any[] = [];
 for (const i of inReview) {
@@ -83,4 +92,10 @@ for (const i of inReview) {
   tickets.push({ id: i.id, title: i.title, url: i.url });
 }
 await Bun.write(`${dir}/tickets.json`, JSON.stringify(tickets, null, 2));
-await done("merge", `${tickets.length} ticket(s) in ${scope} need one mockup.`, { count: tickets.length, tickets: tickets.map((t) => t.id) });
+await done(
+  "merge",
+  parts.length
+    ? `${tickets.length} ticket(s) in ${scope} changed since its prompt was posted; the merge revises it.`
+    : `${tickets.length} ticket(s) in ${scope} need one mockup.`,
+  { count: tickets.length, tickets: tickets.map((t) => t.id), revise: parts.length > 0 },
+);

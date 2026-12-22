@@ -56,6 +56,7 @@ nodes:
         count: { type: number }
         tickets: { type: array, items: { type: string } }
         project_key: { type: string }
+        revise: { type: boolean }
       required: [route, why, scope, title, count, tickets, project_key]
 
   - id: merge
@@ -102,7 +103,20 @@ nodes:
       line) is not an ask: pick the best default and list it under Choices to confirm.
       A question a ticket's Decisions already answer is settled.
 
-      STEP 3, with no ask: write the prompt. It stands alone: Claude Design sees nothing
+      STEP 3, with no ask, when $ARTIFACTS_DIR/design/previous/ holds the posted prompt (a
+      mockup was built from it, and the maintainer reviewed that mockup): revise it, do not
+      write a new one. Copy each file to the same name in $ARTIFACTS_DIR/design/, then edit
+      only what a ticket now says differently from it: a new decision, changed copy, a screen
+      or state added or dropped. Keep every other sentence as it is: the cast, the frames,
+      the wording, and the ids and numbers of screens and choices. A new screen or choice
+      takes the next free id; one that is gone stays, marked "Removed: <why>". A choice the
+      maintainer settled is marked "Settled: <the answer>" and stays where it is. Then write
+      $ARTIFACTS_DIR/design/changes.md: one line per edit, "<screen or choice id> [<ticket
+      ids>]: <what changed>. Redraw." when the mockup must show it, or "... Words only." when
+      it changes the prompt and tickets but nothing drawn. When nothing is to redraw, the
+      first line is "Nothing to redraw." Skip STEP 4.
+
+      STEP 4, with no ask and no posted prompt: write the prompt. It stands alone: Claude Design sees nothing
       else. Plain sentences, no marketing tone. In this order:
       1. The product in one sentence, and who uses these screens and why.
       2. The design system once: palette with hex values, type, control sizes, spacing and the
@@ -185,6 +199,10 @@ nodes:
       - the design system values match the design doc;
       - one cast is used throughout, with invented people only;
       - each file is at most $INPUTS.max_prompt_words words.
+      When $ARTIFACTS_DIR/design/previous/ exists, the prompt is a revision of it; also check
+      that every difference from it (diff the files) is listed in changes.md, that nothing
+      else changed (cast, wording, ids, numbering), and that each "Redraw." or "Words only."
+      is right. Undo an unlisted change unless a ticket requires it, then list it.
       Fix each failure. List what you fixed and anything you could not fix. ready is true
       when nothing is left unfixed.
     output_format:
@@ -224,6 +242,13 @@ nodes:
       if (["nothing", "waiting", "current"].includes(route)) { stage = route; why = g.why; }
       else if (route === "ask") { stage = "asked"; why = `${m.asks.length} rule(s) the tickets in ${g.scope} leave open between them.`; }
       else if (route === "apply") { stage = "applied"; why = `Answers go into ${applied.map((s) => s.ticket).join(", ")}; design runs again when those updates end.`; }
+      else if (published && read("changes.md")) {
+        stage = "published";
+        const redraw = read("changes.md").split("\n").filter((l) => /Redraw\.\s*$/.test(l)).length;
+        why = redraw
+          ? `${g.scope}: prompt revised; ${redraw} change(s) to redraw on the existing mockup, listed in ${dir}/changes.md.`
+          : `${g.scope}: prompt revised; nothing to redraw (${dir}/changes.md).`;
+      }
       else if (published) { stage = "published"; why = `${g.scope} is ready for its mockup: ${published.map((d) => `${d.title} ${d.url}`).join("; ")}.`; }
       else if (parts.length && (process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Prompt written: ${parts.map((p) => `${dir}/${p}`).join(", ")}.`; }
       else { stage = "not-ready"; why = `The check could not fix everything. Read ${dir}/ and the check's list.`; }

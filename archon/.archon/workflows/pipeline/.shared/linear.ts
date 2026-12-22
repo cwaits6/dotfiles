@@ -340,6 +340,18 @@ export async function projectDocument(project: string, title: string) {
   return doc ? { url: doc.url as string, updatedAt: doc.updatedAt as string } : null;
 }
 
+// The documents titled `title`, or `title (part N of M)` when a prompt was split, in part
+// order, with their text.
+export async function projectDocumentParts(project: string, title: string) {
+  const p = await gql(
+    `query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { documents { nodes { title url updatedAt content } } } } }`,
+    { name: project },
+  );
+  const docs = (p.projects.nodes[0]?.documents.nodes ?? []) as { title: string; url: string; updatedAt: string; content: string }[];
+  const part = (t: string) => (t.startsWith(title) ? Number(t.slice(title.length).match(/^ \(part (\d+) of \d+\)$/)?.[1] ?? 0) : 0);
+  return docs.filter((d) => d.title === title || part(d.title) > 0).sort((a, b) => part(a.title) - part(b.title));
+}
+
 export async function upsertProjectDocument(project: string, title: string, content: string) {
   const p = await gql(
     `query($name: String!) { projects(filter: { name: { eq: $name } }) { nodes { id documents { nodes { id title url } } } } }`,

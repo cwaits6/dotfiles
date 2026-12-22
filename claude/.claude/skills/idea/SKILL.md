@@ -230,9 +230,11 @@ right after design ends `published`, with no word from the user:
    the cast and copy exactly as the prompt gives them, and one note listing the Choices to
    confirm, numbered as in the prompt; check the canvas before reporting; report the
    canvas link and anything it could not draw.
-   When the milestone already has a canvas (its scope is in `canvases.json`, below), update
-   that canvas instead: the subagent redraws only the screens and choices the new prompt
-   changed and keeps every other board, including edits the user asked for on the canvas.
+   When the milestone already has a canvas (its scope is in `canvases.json`, below), design
+   revised the posted prompt instead of writing a new one, and its `design/changes.md`
+   lists each edit. Redraw only the lines marked "Redraw." on that canvas and keep every
+   other board, including edits the user asked for there. "Nothing to redraw." means the
+   answers changed only the tickets: record the run (step 3) and leave the canvas alone.
 3. Record the canvas in `~/.archon/ideas/<project key with / as ->/canvases.json`, keyed by
    the run's `design/gather.json` `scope`: `{"slug", "title", "run": <the design run id>}`.
    A milestone is due for a mockup when its newest published design run is not the run
