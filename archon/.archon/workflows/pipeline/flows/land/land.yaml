@@ -102,10 +102,16 @@ nodes:
             the next round; the same failure twice on the same head goes to
             $ARTIFACTS_DIR/deliver/blocked.md, with what you saw.
 
+        # Two pauses, because a condition may not read a step that was skipped.
         - id: pause
-          depends_on: [check, rebase, device, device-fix]
-          trigger_rule: none_failed_min_one_success
-          when: "$check.output.state == 'waiting' || $device.output.result == 'busy'"
+          depends_on: [check]
+          when: "$check.output.state == 'waiting'"
+          wait:
+            duration_ms: 300000
+
+        - id: pause-busy
+          depends_on: [device]
+          when: "$device.output.result == 'busy'"
           wait:
             duration_ms: 300000
 
