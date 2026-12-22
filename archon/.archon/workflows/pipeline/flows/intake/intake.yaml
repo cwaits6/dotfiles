@@ -1,0 +1,72 @@
+name: intake
+description: |
+  The front of delivery: find the Linear tickets that are ready to build and start one
+  build run for each. A ticket is ready when it is in Todo with a launch label, every
+  ticket that blocks it is done, and no deliver run was ever started on it. A ticket
+  labelled migration also waits while any open pull request or open build carries a
+  migration, and at most max_open builds run at once. A failed build is never started
+  again here; it waits for the maintainer.
+
+  No model: a pass with nothing to start ends in seconds, so the binding
+  intake-every-5-minutes runs it on a timer. Each build runs on the item
+  deliver-<ticket> on the branch feature/<ticket>, with the ticket as its brief.
+
+  By hand: mode "list" (the default) only reports what it would start; mode "start"
+  starts it. --input only=<IDs> limits a pass to those tickets.
+
+  NOT for: merging, or moving tickets to Todo (always the maintainer).
+
+mutates_checkout: false
+
+inputs:
+  mode:
+    default: list
+    description: "list: report the ready tickets and start nothing. start: start a build for each."
+  only:
+    default: ""
+    description: Comma-separated ticket ids; empty considers every ready ticket.
+  todo_state:
+    default: Todo
+    description: The team state a ticket is in when the maintainer has released it to build.
+  build_workflow:
+    default: ship-coderabbit
+    description: The workflow each ready ticket starts, given the ticket as its target.
+  max_open:
+    default: "2"
+    description: The most builds open at once.
+
+returns: { node: result, outcome: stage, summary: why, ends: [started, idle, listed] }
+
+nodes:
+  - id: pick
+    script: intake-pick
+    runtime: bun
+    timeout: 600000
+    output_format:
+      type: object
+      properties:
+        mode: { type: string }
+        started: { type: array, items: { type: object } }
+        ready: { type: array, items: { type: string } }
+        skipped: { type: array, items: { type: object } }
+        why: { type: string }
+      required: [mode, started, ready, skipped, why]
+
+  - id: result
+    depends_on: [pick]
+    script: |
+      const p = $pick.output;
+      const waits = p.skipped.map((s) => `${s.ticket} ${s.why}`).join("; ");
+      let stage, why;
+      if (p.why) { stage = "idle"; why = p.why; }
+      else if (p.mode !== "start") { stage = "listed"; why = `Ready: ${p.ready.join(", ") || "none"}.${waits ? ` Waiting: ${waits}.` : ""}`; }
+      else if (p.started.length) { stage = "started"; why = `Started ${p.started.map((s) => `${s.ticket} (${s.run})`).join(", ")}.${waits ? ` Waiting: ${waits}.` : ""}`; }
+      else { stage = "idle"; why = waits ? `Nothing to start. Waiting: ${waits}.` : "Nothing to start."; }
+      console.log(JSON.stringify({ stage, why }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [started, idle, listed] }
+        why: { type: string }
+      required: [stage, why]

@@ -102,3 +102,16 @@ bindings:
       mode: { input: mode }
       linear_team: { input: linear_team }
       decisions: { item: answers }
+
+  # The front of delivery. Every 5 minutes intake asks Linear for ready tickets and starts
+  # their builds; a pass with nothing to start ends in seconds with no model. It starts
+  # nothing until mode is set to start, so the timer can run while the flow is tested.
+  intake-every-5-minutes:
+    workflow: intake
+    resource: intake
+    capacity: 1
+    overlap: skip
+    schedule:
+      interval_seconds: 300
+    inputs:
+      mode: list
