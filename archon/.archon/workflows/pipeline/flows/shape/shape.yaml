@@ -27,6 +27,13 @@ inputs:
   decisions:
     default: "[]"
     description: Every decision made on this idea so far, as JSON. Bindings fill it.
+  update_of:
+    default: ""
+    description: >-
+      A ticket id when the idea is a decision record that only adds decisions to that
+      ticket, such as answers from design or plan. The run skips research and questions;
+      the draft starts from the ticket as it is in Linear. Lint, review, filing and the
+      read-back run as always.
   prior:
     default: ""
     description: The research file an earlier run on this idea wrote. Bindings fill it.
@@ -44,6 +51,7 @@ nodes:
 
   - id: research
     depends_on: [preflight]
+    when: "$INPUTS.update_of == ''"
     model: large
     asks: true
     prompt: |
@@ -116,18 +124,51 @@ nodes:
         why: { type: string }
       required: [size, duplicate_of, update_of, title_hint, why]
 
+  # Answers that only add decisions to one ticket need no research: the ticket is the
+  # research. This writes the little the draft needs from Linear and goes straight to it.
+  - id: apply
+    depends_on: [preflight]
+    when: "$INPUTS.update_of != ''"
+    bash: |
+      set -euo pipefail
+      D="$ARTIFACTS_DIR/shape"; mkdir -p "$D"
+      L="$PACK_DIR/.shared/scripts/linear.ts"
+      bun "$L" get "$INPUTS_UPDATE_OF" > "$D/current.json"
+      bun "$L" team "$INPUTS_LINEAR_TEAM" > "$D/team.json"
+      {
+        echo "# Research: apply decisions to $INPUTS_UPDATE_OF"
+        echo
+        echo "This run only adds the decision record's decisions to $INPUTS_UPDATE_OF. Keep every"
+        echo "section, label, project, state and link that the decisions do not change."
+        echo "The ticket as it is in Linear: $D/current.json. The team's states and labels: $D/team.json."
+        echo "Read the code only for a fact a decision changes, such as a path in Agent notes."
+      } > "$D/research.md"
+      T=$(bun -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).title)' "$D/current.json")
+      bun -e 'console.log(JSON.stringify({size:"small",duplicate_of:"",update_of:process.argv[1],title_hint:process.argv[2],why:"decisions only"}))' "$INPUTS_UPDATE_OF" "$T"
+    output_format:
+      type: object
+      properties:
+        size: { type: string }
+        duplicate_of: { type: string }
+        update_of: { type: string }
+        title_hint: { type: string }
+        why: { type: string }
+      required: [size, duplicate_of, update_of, title_hint, why]
+
   - id: gate
-    depends_on: [research]
+    depends_on: [research, apply]
+    trigger_rule: none_failed_min_one_success
     script: |
-      const r = $research.output;
+      const r = [$research.output][0] || [$apply.output][0] || {};
       const route = r.duplicate_of && !r.update_of ? "duplicate" : (r.asks?.length ? "ask" : "draft");
-      console.log(JSON.stringify({ route }));
+      console.log(JSON.stringify({ route, update_of: r.update_of || "" }));
     runtime: bun
     output_format:
       type: object
       properties:
         route: { type: string, enum: [duplicate, ask, draft] }
-      required: [route]
+        update_of: { type: string }
+      required: [route, update_of]
 
   - id: rounds
     depends_on: [gate]
@@ -152,7 +193,7 @@ nodes:
             Decisions made (JSON; each goes into the ticket's Decisions section with its date):
             $INPUTS.decisions
             This run updates an existing ticket when this is an id, and creates one when it is
-            empty: $research.output.update_of
+            empty: $gate.output.update_of
             When it is an id, read that ticket with
             `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>` and write its whole new
             description: keep what is still true, change what the idea and its decisions change,
@@ -322,13 +363,13 @@ nodes:
       required: [ok, problems]
 
   - id: result
-    depends_on: [research, gate, rounds, polish, file, verify]
+    depends_on: [research, apply, gate, rounds, polish, file, verify]
     trigger_rule: none_failed_min_one_success
     script: |
       const fs = require("node:fs");
       const dir = `${process.env.ARTIFACTS_DIR}/shape`;
       const read = (f) => { try { return fs.readFileSync(`${dir}/${f}`, "utf8").trim(); } catch { return ""; } };
-      const r = $research.output;
+      const r = [$research.output][0] || [$apply.output][0] || {};
       const route = ($gate.output).route;
       const mode = process.env.INPUTS_MODE || "file";
       const filed = read("filed.json") ? JSON.parse(read("filed.json")) : null;

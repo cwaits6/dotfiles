@@ -1,6 +1,7 @@
 // Start one shape update run for each ticket the answered design questions change. The
 // merge step wrote each ticket's decision record to apply/<ID>.md. When those runs end,
-// their binding starts design again, and the last one merges the updated tickets.
+// their binding starts design again, and the last one merges the updated tickets. Each
+// run only adds decisions to its ticket, so it takes shape's update_of path: no research.
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
@@ -18,7 +19,7 @@ for (const f of readdirSync(`${dir}/apply`).filter((f) => f.endsWith(".md")).sor
   await Bun.write(record, await Bun.file(`${dir}/apply/${f}`).text());
   const out = execFileSync("archon", [
     "workflow", "run", "--workflow", "shape", "--project", key, "--item", `update-${id.toLowerCase()}`,
-    "--input", "mode=file", "--input", `idea=${record}`, "--json",
+    "--input", "mode=file", "--input", `idea=${record}`, "--input", `update_of=${id}`, "--json",
   ], { encoding: "utf8" });
   started.push({ ticket: id, run: out.match(/"runId":\s*"([^"]+)"/)?.[1] ?? "" });
 }
