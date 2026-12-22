@@ -63,13 +63,17 @@ const history = (item: string) => {
 
 // Open pull requests and open builds that carry a migration fill the migration slots;
 // a migration ticket waits while they are full. Land merges them one at a time.
-const prs = JSON.parse(sh("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,files"], home));
+const prs = JSON.parse(sh("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,body,files"], home));
 const migrationPrs = prs.filter((p: any) => (p.files ?? []).some((f: any) => f.path.startsWith(`${migrations}/`)));
-const inFlight = new Set<string>(migrationPrs.map((p: any) => p.headRefName));
+// Counted by ticket, from the pull request's closing line: a restarted plan can be on a
+// branch Archon named, so the branch does not say which ticket it builds.
+const inFlight = new Set<string>(
+  migrationPrs.map((p: any) => String(p.body ?? "").match(new RegExp(`^Closes (${team}-\\d+)\\b`, "im"))?.[1].toUpperCase() ?? p.headRefName),
+);
 for (const key of openDeliver) {
-  const branch = `feature/${key.slice(8)}`;
-  if (inFlight.has(branch)) continue;
-  try { if ((await getIssue(key.slice(8).toUpperCase())).labels.includes("migration")) inFlight.add(branch); } catch { inFlight.add(branch); }
+  const id = key.slice(8).toUpperCase();
+  if (inFlight.has(id)) continue;
+  try { if ((await getIssue(id)).labels.includes("migration")) inFlight.add(id); } catch { inFlight.add(id); }
 }
 let migrationsOpen = inFlight.size;
 
