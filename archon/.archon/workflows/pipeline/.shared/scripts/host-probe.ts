@@ -2,11 +2,11 @@
 // so a failed read costs one wait, not the run. The state is also written to
 // deliver/host-state, which the loop's until_bash reads.
 //
-// The review rule: one review that ran is enough, taken in the order of the project's
-// reviewers setting. "coderabbit" reviews the pull request by itself when it is marked
+// The review rule: one review that ran is enough. The project's reviewer does it; the
+// reviewer_if_rate_limited setting is used, in order, only when it is rate limited. "coderabbit" reviews the pull request by itself when it is marked
 // ready, and is passed over when it answers with its rate limit; "coderabbit-cli" reviews
 // the branch on this machine while it has reviews left; "kody" is called with a comment.
-// With no reviewers set, green CI and resolved threads are enough. A lower tier is never
+// With no reviewer set, green CI and resolved threads are enough. A lower tier is never
 // called when a higher one reviewed, and no review is asked for again after a fix push. Every thread anyone posted must be
 // resolved, and the findings in a CodeRabbit review's body (nitpicks) answered.
 //
@@ -36,9 +36,9 @@ const CODERABBIT = "coderabbitai";
 const RATE_LIMIT = /review limit reached|rate limit(ed)? exceeded|fair usage|rate limited by coderabbit\.ai/i;
 const COVERED = /"coveredCommitId":"([0-9a-f]{40})","kind":"reviewed"|between [0-9a-f]{40} and ([0-9a-f]{40})/gi;
 const BODY_FINDINGS = /(nitpick|outside diff range|duplicate) comments?\s*\(\d+\)/i;
-const REVIEWERS = (process.env.INPUTS_REVIEWERS ?? "").split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
+const REVIEWERS = (process.env.INPUTS_REVIEWER?.trim() ? `${process.env.INPUTS_REVIEWER},${process.env.INPUTS_REVIEWER_IF_RATE_LIMITED ?? ""}` : "").split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
 const unknown = REVIEWERS.filter((r) => !["coderabbit", "coderabbit-cli", "kody"].includes(r));
-if (unknown.length) throw new Error(`unknown reviewer in the reviewers setting: ${unknown.join(", ")}`);
+if (unknown.length) throw new Error(`unknown reviewer in the project settings: ${unknown.join(", ")}`);
 
 if (existsSync(`${D}/blocked.md`)) declare("blocked", { detail: readFileSync(`${D}/blocked.md`, "utf8").slice(0, 2000) });
 
@@ -115,4 +115,4 @@ if (!reviewed && !kodyCalled) {
   }
 }
 if (reviewed && !pending.length && blocking.length) declare("done", detail);
-declare("waiting", { ...detail, detail: reviewed ? "CI running" : `waiting for a review (${REVIEWERS.join(", ")})` });
+declare("waiting", { ...detail, detail: reviewed ? "CI running" : `waiting for ${REVIEWERS[0]}'s review` });

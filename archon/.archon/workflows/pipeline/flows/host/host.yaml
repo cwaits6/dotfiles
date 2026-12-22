@@ -2,8 +2,8 @@ name: host
 description: |
   The third deliver stage: take the draft pull request through CI and review. While CI
   runs, the run waits durably and holds no slot. On green it marks the pull request
-  ready and takes one review, from the first of the project's reviewers that has one left
-  (the reviewers setting). Checks in advisory_checks are neither waited for nor fixed. Every
+  ready for one review by the project's reviewer; another service reviews it only when that
+  one is rate limited. Checks in advisory_checks are neither waited for nor fixed. Every
   thread anyone posts is fixed or answered with a reason, then resolved. Ends "reviewed"
   (land starts on the same worktree) or "asked" (a finding or a failing check needs the
   maintainer).
