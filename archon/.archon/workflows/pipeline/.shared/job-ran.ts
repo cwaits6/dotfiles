@@ -1,9 +1,9 @@
-// Whether a red check on a Mac job is a result to look at. GitHub gives up on a job that
-// waited too long for a machine and shows it as failed; no runner ever took that one, so it
-// says nothing about the change. When the job cannot be read, it counts as a result.
+// Whether a red check on an advisory job is a result to look at. GitHub gives up on a job
+// that waited too long for a machine and shows it as failed; no runner ever took that one,
+// so it says nothing about the change. When the job cannot be read, it counts as a result.
 import { execFileSync } from "node:child_process";
 
-export function macJobRan(repo: string, link: string): boolean {
+export function jobRan(repo: string, link: string): boolean {
   const id = link.match(/\/job\/(\d+)/)?.[1];
   if (!id) return true;
   try {

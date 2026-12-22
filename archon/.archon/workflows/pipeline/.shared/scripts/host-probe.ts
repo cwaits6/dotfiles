@@ -2,22 +2,24 @@
 // so a failed read costs one wait, not the run. The state is also written to
 // deliver/host-state, which the loop's until_bash reads.
 //
-// The review rule: one review that ran is enough, taken in order. CodeRabbit reviews the
-// pull request once when it is marked ready. If CodeRabbit answers with its rate limit,
-// the local CodeRabbit CLI reviews the branch instead; if the CLI has no reviews left, a
-// comment calls Kody. A lower tier is never called when a higher one reviewed, and no
-// review is asked for again after a fix push. Every thread anyone posted must be
+// The review rule: one review that ran is enough, taken in the order of the project's
+// reviewers setting. "coderabbit" reviews the pull request by itself when it is marked
+// ready, and is passed over when it answers with its rate limit; "coderabbit-cli" reviews
+// the branch on this machine while it has reviews left; "kody" is called with a comment.
+// With no reviewers set, green CI and resolved threads are enough. A lower tier is never
+// called when a higher one reviewed, and no review is asked for again after a fix push. Every thread anyone posted must be
 // resolved, and the findings in a CodeRabbit review's body (nitpicks) answered.
 //
 // States:
 //   waiting  CI is running or a review has not landed; the loop waits 5 minutes
 //   ci-red   a required check failed, or the branch conflicts with main
-//   cli      CodeRabbit is rate limited and the CLI has reviews left: review locally
+//   cli      it is the CodeRabbit CLI's turn and it has reviews left: review locally
 //   threads  unresolved threads or unanswered review-body findings
 //   done     reviewed, nothing unresolved, every required check green
 //   blocked  a fix step wrote deliver/blocked.md: a decision for the maintainer
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAdvisory } from "../advisory.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 mkdirSync(D, { recursive: true });
@@ -34,8 +36,9 @@ const CODERABBIT = "coderabbitai";
 const RATE_LIMIT = /review limit reached|rate limit(ed)? exceeded|fair usage|rate limited by coderabbit\.ai/i;
 const COVERED = /"coveredCommitId":"([0-9a-f]{40})","kind":"reviewed"|between [0-9a-f]{40} and ([0-9a-f]{40})/gi;
 const BODY_FINDINGS = /(nitpick|outside diff range|duplicate) comments?\s*\(\d+\)/i;
-// Jobs on GitHub's Mac machines are advisory: they can wait for hours for a machine.
-const ADVISORY = /simulator|ios|macos|mac\b/i;
+const REVIEWERS = (process.env.INPUTS_REVIEWERS ?? "").split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
+const unknown = REVIEWERS.filter((r) => !["coderabbit", "coderabbit-cli", "kody"].includes(r));
+if (unknown.length) throw new Error(`unknown reviewer in the reviewers setting: ${unknown.join(", ")}`);
 
 if (existsSync(`${D}/blocked.md`)) declare("blocked", { detail: readFileSync(`${D}/blocked.md`, "utf8").slice(0, 2000) });
 
@@ -60,7 +63,7 @@ try {
 const head = pr.headRefOid.toLowerCase();
 if (pr.mergeable === "CONFLICTING") declare("ci-red", { pr: pr.number, head, conflict: true, red: [] });
 
-const blocking = checks.filter((c) => !ADVISORY.test(c.name));
+const blocking = checks.filter((c) => !isAdvisory(c.name));
 const red = blocking.filter((c) => !["pass", "skipping", "pending"].includes(c.bucket)).map((c) => `${c.name} (${c.bucket})`);
 const pending = blocking.filter((c) => c.bucket === "pending").map((c) => c.name);
 if (red.length) declare("ci-red", { pr: pr.number, head, red });
@@ -69,7 +72,7 @@ if (red.length) declare("ci-red", { pr: pr.number, head, red });
 if (pr.isDraft) {
   if (pending.length || !blocking.length) declare("waiting", { pr: pr.number, head, detail: "draft; CI running", pending });
   sh("gh", ["pr", "ready", String(pr.number)]);
-  declare("waiting", { pr: pr.number, head, detail: "CI green; marked ready, so CodeRabbit reviews it" });
+  declare("waiting", { pr: pr.number, head, detail: "CI green; marked ready for review" });
 }
 
 const bot = (login?: string) => (login ?? "").replace(/\[bot\]$/, "");
@@ -83,7 +86,7 @@ const cliReviewed = existsSync(`${D}/cli-reviewed`);
 const kodyCalled = existsSync(`${D}/kody-called`);
 const kodyCheck = checks.find((c) => /kody/i.test(c.name));
 const kodyReviewed = kodyCalled && kodyCheck && kodyCheck.bucket !== "pending";
-const reviewed = prReviewed || cliReviewed || !!kodyReviewed;
+const reviewed = !REVIEWERS.length || prReviewed || cliReviewed || !!kodyReviewed;
 
 const unresolved = threads
   .filter((t) => !t.isResolved)
@@ -95,14 +98,21 @@ const unanswered = crReviews
 const detail = { pr: pr.number, url: pr.url, head, reviewed, by: prReviewed ? "coderabbit" : cliReviewed ? "cli" : kodyReviewed ? "kody" : "", unresolved, unanswered, pending };
 
 if (unresolved.length || unanswered.length) declare("threads", detail);
-if (!reviewed && rateLimited && !kodyCalled) {
-  // The CLI's allowance is separate from the pull request reviews'. Never spend credits.
-  const usage = spawnSync("coderabbit", ["usage", "--agent"], { encoding: "utf8" }).stdout ?? "";
-  const left = Number(usage.match(/"(?:remaining|reviewsRemaining|included_remaining)"\s*:\s*(\d+)/)?.[1] ?? "0");
-  if (left > 0) declare("cli", { ...detail, cli_left: left });
-  sh("gh", ["pr", "comment", String(pr.number), "--body", "@kody start-review"]);
-  writeFileSync(`${D}/kody-called`, `${head}\n`);
-  declare("waiting", { ...detail, detail: "CodeRabbit and the CLI are out of reviews; called Kody" });
+if (!reviewed && !kodyCalled) {
+  for (const r of REVIEWERS) {
+    if (r === "coderabbit") {
+      if (!rateLimited) break;
+    } else if (r === "coderabbit-cli") {
+      // The CLI's allowance is separate from the pull request reviews'. Never spend credits.
+      const usage = spawnSync("coderabbit", ["usage", "--agent"], { encoding: "utf8" }).stdout ?? "";
+      const left = Number(usage.match(/"(?:remaining|reviewsRemaining|included_remaining)"\s*:\s*(\d+)/)?.[1] ?? "0");
+      if (left > 0) declare("cli", { ...detail, cli_left: left });
+    } else {
+      sh("gh", ["pr", "comment", String(pr.number), "--body", "@kody start-review"]);
+      writeFileSync(`${D}/kody-called`, `${head}\n`);
+      declare("waiting", { ...detail, detail: "every reviewer before Kody is out of reviews; called Kody" });
+    }
+  }
 }
 if (reviewed && !pending.length && blocking.length) declare("done", detail);
-declare("waiting", { ...detail, detail: reviewed ? "CI running" : "waiting for CodeRabbit's review" });
+declare("waiting", { ...detail, detail: reviewed ? "CI running" : `waiting for a review (${REVIEWERS.join(", ")})` });

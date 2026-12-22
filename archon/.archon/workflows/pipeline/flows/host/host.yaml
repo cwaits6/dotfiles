@@ -2,8 +2,8 @@ name: host
 description: |
   The third deliver stage: take the draft pull request through CI and review. While CI
   runs, the run waits durably and holds no slot. On green it marks the pull request
-  ready, so CodeRabbit reviews it once. If CodeRabbit is rate limited, the local CodeRabbit
-  CLI reviews the branch; if the CLI is out of reviews too, a comment calls Kody. Every
+  ready and takes one review, from the first of the project's reviewers that has one left
+  (the reviewers setting). Checks in advisory_checks are neither waited for nor fixed. Every
   thread anyone posts is fixed or answered with a reason, then resolved. Ends "reviewed"
   (land starts on the same worktree) or "asked" (a finding or a failing check needs the
   maintainer).
@@ -77,8 +77,7 @@ nodes:
           when: "$probe.output.state == 'cli'"
           model: medium
           prompt: |
-            CodeRabbit is rate limited on the pull request, so the local CodeRabbit CLI
-            reviews this branch instead. State: $probe.output
+            It is the local CodeRabbit CLI's turn to review this branch. State: $probe.output
 
             1. Run `coderabbit review --agent --base origin/<default branch>` in this
                worktree. Never pass --use-credits.
@@ -88,8 +87,8 @@ nodes:
             3. If you fixed anything: run the checks the repo requires for what you
                touched, commit in the repo's convention with its sign-off, and push with
                `git push origin HEAD:refs/heads/<branch>`.
-            4. Post one pull request comment: "Reviewed with the local CodeRabbit CLI,
-               because the pull request review was rate limited.", then what was fixed
+            4. Post one pull request comment: "Reviewed with the local CodeRabbit
+               CLI.", then what was fixed
                and what was declined with the reason.
             5. Only then `touch $ARTIFACTS_DIR/deliver/cli-reviewed`.
 

@@ -63,6 +63,16 @@ inputs:
     description: Path prefixes of the phone app. A change under one needs the device check.
     section: Deliver
     default: ""
+  advisory_checks:
+    type: list
+    description: Words that name the pull request checks delivery never waits for, such as jobs on scarce machines. One that ran and failed still goes to the maintainer before the merge. Empty makes every check block.
+    section: Deliver
+    default: simulator,iOS
+  reviewers:
+    type: list
+    description: "The review services that may review a pull request, in order; the first with a review left does it. Known: coderabbit, coderabbit-cli, kody. Empty needs no review."
+    section: Deliver
+    default: coderabbit,coderabbit-cli,kody
 
 bindings:
   # Answers to shape's questions start shape again on the same idea, with every

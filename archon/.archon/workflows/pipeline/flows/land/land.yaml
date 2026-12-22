@@ -3,8 +3,8 @@ description: |
   The last deliver stage: the maintainer's merge rule as steps. Rebase onto main when main
   changed a file the branch changes or gained a migration, or the branch's migration no
   longer sorts last. Run the repo's local device check on a phone change, one at a time.
-  Wait for every check that blocks (Mac jobs are advisory; one that ran and failed is
-  asked about). Check the closing lines, count unresolved threads again just before, and
+  Wait for every check that blocks (those in advisory_checks do not; one that ran and
+  failed is asked about). Check the closing lines, count unresolved threads again just before, and
   squash merge pinned to the checked head. Ends "merged", "back" (a failing check or an
   open thread: host takes it again) or "asked".
 
@@ -143,8 +143,8 @@ nodes:
     prompt: |
       Land could not merge the pull request of this worktree's branch: its last state is
       "$settled.output.state". Read $ARTIFACTS_DIR/deliver/blocked.md if it exists, and the
-      pull request (`gh pr view`, `gh pr checks`). "advisory-red" means a Mac job ran and
-      failed: read its log (`gh run view <run> --log-failed`) and say what failed.
+      pull request (`gh pr view`, `gh pr checks`). "advisory-red" means a check that
+      does not block ran and failed: read its log (`gh run view <run> --log-failed`) and say what failed.
 
       Leave one ask for the maintainer: what stops the merge, in two or three plain
       sentences, with options and your recommendation.

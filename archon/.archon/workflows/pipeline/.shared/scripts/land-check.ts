@@ -9,11 +9,12 @@
 //   waiting  a check that blocks is still running
 //   back     a check that blocks failed, a thread is open, or the closing lines are
 //            missing: host's work, so land hands the pull request back
-//   advisory-red  a Mac job ran and failed: the maintainer looks at it
+//   advisory-red  an advisory check ran and failed: the maintainer looks at it
 //   blocked  a step wrote deliver/blocked.md
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { macJobRan } from "../mac-job.ts";
+import { isAdvisory } from "../advisory.ts";
+import { jobRan } from "../job-ran.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 mkdirSync(D, { recursive: true });
@@ -28,7 +29,6 @@ const declare = (state: string, detail: object = {}) => {
   console.log(JSON.stringify({ state, ...detail }));
   process.exit(0);
 };
-const ADVISORY = /simulator|ios|macos|mac\b/i;
 const lines = (s: string) => s.split("\n").filter(Boolean);
 
 if (existsSync(`${D}/blocked.md`)) declare("blocked", { detail: readFileSync(`${D}/blocked.md`, "utf8").slice(0, 2000) });
@@ -68,10 +68,10 @@ if (pr.mergeable === "CONFLICTING" || shared.length || (myMigrations.length && n
   declare("rebase", { ...detail, shared, new_migrations: newMigrations, out_of_order: outOfOrder });
 }
 
-const blocking = checks.filter((c) => !ADVISORY.test(c.name));
+const blocking = checks.filter((c) => !isAdvisory(c.name));
 const red = blocking.filter((c) => !["pass", "skipping", "pending"].includes(c.bucket)).map((c) => c.name);
 const pending = blocking.filter((c) => c.bucket === "pending").map((c) => c.name);
-const advisoryRed = checks.filter((c) => ADVISORY.test(c.name) && ["fail", "cancel"].includes(c.bucket) && macJobRan(repo, c.link ?? "")).map((c) => c.name);
+const advisoryRed = checks.filter((c) => isAdvisory(c.name) && ["fail", "cancel"].includes(c.bucket) && jobRan(repo, c.link ?? "")).map((c) => c.name);
 const open = threads.filter((t) => !t.isResolved).length;
 const top = lines(pr.body ?? "").slice(0, ticket.closing.length).map((l: string) => l.trim());
 const missing = ticket.closing.filter((l: string) => !top.includes(l));
@@ -84,6 +84,6 @@ if (pending.length || !blocking.length) declare("waiting", { ...detail, pending 
 const phone = devicePaths.length > 0 && [...mine].some((f) => devicePaths.some((p) => f.startsWith(p)));
 if (phone && !existsSync(`${D}/device-passed-${head}`)) declare("device", { ...detail });
 
-// A Mac job is advisory while it waits for a machine; one that ran and failed is looked at.
+// An advisory check never blocks while it waits; one that ran and failed is looked at.
 if (advisoryRed.length) declare("advisory-red", { ...detail, advisory_red: advisoryRed });
 declare("ready", { ...detail, phone });
