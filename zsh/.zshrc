@@ -81,6 +81,10 @@ alias n='nvim'
 alias nv='nvim'
 alias vim='nvim'
 
+# --------- claude --------- #
+
+alias cc='claude'
+
 # -------- zsh files ------- #
 
 alias nz='nvim ~/.zshrc'
