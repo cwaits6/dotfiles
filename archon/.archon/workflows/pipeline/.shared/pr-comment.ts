@@ -2,7 +2,8 @@
 // what the local reviewers found, by who found it, and leaves out reviews that post on the
 // pull request themselves. A problem here never costs the run.
 //
-// deliver/findings.json: [{ by: "agent" | "cli", round?, finding, status: "open" | "fixed" | "declined", commit?, note? }]
+// deliver/review.json: { head, rounds, acceptance: [{ item, met, proof }], unchecked: [] }
+// deliver/findings.json: [{ by: "agent" | "cli", lens?, round?, blocks?, finding, status: "open" | "fixed" | "declined", commit?, note? }]
 // deliver/notes.md: one line for each thing a person should know that no table shows.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,9 +15,12 @@ const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "");
 const parse = (f: string, empty: any) => { try { return JSON.parse(read(f)) ?? empty; } catch { return empty; } };
 // One table cell: no line breaks or column breaks, and no @name that would notify someone.
 const cell = (s: unknown, max = 220) => {
-  const t = String(s ?? "").replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/@(?=\w)/g, "@\u200b").trim();
+  const t = String(s ?? "").replace(/\/Users\/\S+\//g, "").replace(/</g, "&lt;").replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/@(?=\w)/g, "@\u200b").trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
+
+const LENS: Record<string, string> = { bugs: "Bugs", tests: "Tests", ticket: "Ticket and rules" };
+const head = () => { try { return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 
 export function render(D: string, s: Stages): string {
   const cols: [string, string][] = [["Build", s.build ?? "–"], ["Checks", s.checks ?? "–"], ["Review", s.review ?? "–"]];
@@ -40,11 +44,26 @@ export function render(D: string, s: Stages): string {
     if (!mine.length && !(ran && recorded)) return;
     out.push("", `**${title}**`, "");
     if (!mine.length) { out.push("No findings."); return; }
-    out.push("| # | What was wrong | Result |", "|:-:|---|---|");
-    mine.forEach((f: any, i: number) => out.push(row([String(i + 1), cell(f.finding), result(f)])));
+    const lenses = mine.some((f: any) => f.lens);
+    out.push(row([...(lenses ? ["Reviewer"] : ["#"]), "What was wrong", "Level", "Result"]), "|:-:|---|:-:|---|");
+    mine.forEach((f: any, i: number) => out.push(row([lenses ? LENS[f.lens] ?? "–" : String(i + 1), cell(f.finding), f.blocks === undefined ? "–" : f.blocks ? "Blocker" : "Minor", result(f)])));
   };
-  section("Local reviewer agent", "agent", existsSync(`${D}/verdict`));
+  section("Local reviewer agents", "agent", existsSync(`${D}/verdict`));
+  const review = parse(`${D}/review.json`, null);
+  if (review?.head) {
+    const moved = head() && head() !== review.head;
+    out.push("", `Reviewed at ${String(review.head).slice(0, 8)}, round ${review.rounds}.${moved ? " The code has changed since, in review fixes or a rebase." : ""}`);
+    const items = Array.isArray(review.acceptance) ? review.acceptance : [];
+    if (items.length) {
+      out.push("", `<details><summary>Acceptance: ${items.filter((a: any) => a.met === true).length} of ${items.length} met</summary>`, "", "| | Item | Proof |", "|:-:|---|---|");
+      for (const a of items) out.push(row([a.met === true ? "✅" : "❌", cell(a.item), cell(a.proof)]));
+      out.push("", "</details>");
+    }
+  }
   section("Local CodeRabbit CLI", "cli", existsSync(`${D}/cli-reviewed`));
+
+  const unchecked = (Array.isArray(review?.unchecked) ? review.unchecked : []).filter(Boolean);
+  if (unchecked.length) out.push("", "**Not checked**", "", ...unchecked.slice(0, 6).map((n: string) => `- ${cell(n, 300)}`));
 
   const notes = read(`${D}/notes.md`).split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter(Boolean);
   if (notes.length) out.push("", "**Worth knowing**", "", ...notes.slice(0, 6).map((n) => `- ${cell(n, 300)}`));

@@ -1,8 +1,8 @@
 name: build
 description: |
-  The second deliver stage: implement the plan in the ticket's worktree, have a fresh
-  reviewer check it against the ticket, the plan and the repo's rules, and repeat until
-  the reviewer passes it. Then write the pull request body and open the pull request as
+  The second deliver stage: implement the plan in the ticket's worktree, have three fresh
+  reviewers check it side by side (bugs, tests, the ticket and the repo's rules), and
+  repeat until all three pass it. Then write the pull request body and open the pull request as
   a draft. Ends "opened" (host starts on the same worktree) or "asked" (the review
   rounds ran out or the work needs a decision; the draft pull request holds the work, and
   the answer starts build again with it).
@@ -25,7 +25,7 @@ nodes:
     bash: |
       S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
       [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
-      rm -f "$S/verdict" "$S/review.md" "$S/blocked.md"
+      rm -f "$S/verdict" "$S/review.md" "$S/blocked.md" "$S/review-round"
       cp "$PACK_DIR/.shared/low-risk.md" "$S/low-risk.md"
 
   - id: build
@@ -75,51 +75,239 @@ nodes:
             or for any other decision only the maintainer can make, write the question, with
             your recommendation, to $ARTIFACTS_DIR/deliver/blocked.md and stop.
 
-        - id: review
+        - id: review-bugs
           depends_on: [implement]
           context: fresh
           model: large
           prompt: |
-            You review a change another agent made in this worktree. You did not write it;
-            judge it against the contract. Do not edit code or commit.
+            You are the bug reviewer. Your one job is to find how this change goes wrong in real
+            use. Assume it has bugs, and go looking for them:
+            - Two people, tabs or requests acting at once: a lost update, a double write, a stale
+              read that overwrites a newer value.
+            - A connection that drops or a call that fails halfway: what is saved, what the screen
+              shows, whether trying again is safe, whether an error looks like "nothing here".
+            - Data at its edges: none, one, many, more than one page of results, missing fields,
+              long names, dates and time zones, things deleted or people removed meanwhile.
+            - Who can do it: every new read and write, for someone without the right, signed out,
+              or from another tenant.
+            - Old and new together: data saved before this change, and installed app versions.
+            - Every other place that uses what this changed, and does the same thing its own way.
+            Follow each path through the code to its end. Run nothing heavy: the ticket reviewer
+            runs the repo's checks.
 
-            1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
-               import) and the documents they name as rules.
-            2. Read the ticket ($ARTIFACTS_DIR/deliver/ticket.md) and the plan
-               ($ARTIFACTS_DIR/deliver/plan.md).
-            3. Read the whole change: `git fetch -q origin`, then `git diff origin/HEAD...HEAD`
-               and `git log origin/HEAD..HEAD`.
-            4. Run every check the repo's instructions require before pushing. A failure is
-               a finding.
-            5. Check each Acceptance item against the code and tests, not the commit
-               messages. A departure from the plan is a finding unless its Deviations note
-               justifies it. Check the repo's hard rules. Look for real bugs: wrong
-               behavior, unhandled errors, edits outside the ticket, tests that pass
-               without the change.
-            6. Check each choice under "Decided without asking" in plan.md, and any product
-               choice the change makes without saying so, against
-               $ARTIFACTS_DIR/deliver/low-risk.md. When a rule fails, write the question to
-               $ARTIFACTS_DIR/deliver/blocked.md with your recommendation.
-            7. If $ARTIFACTS_DIR/deliver/blocked.md exists, set not-ready and repeat its
-               question as your finding.
+            Another agent made this change; you did not. Two other reviewers work at the same
+            time on other parts, so stay on yours. Do not commit, or edit code in this worktree.
 
-            Write exactly `ready` or `not-ready` to $ARTIFACTS_DIR/deliver/verdict and your
-            findings, or "none", to $ARTIFACTS_DIR/deliver/review.md. Ready means every check
-            passes, every Acceptance item is met and nothing left would block a merge.
-            Style preferences do not block.
+            Read first: the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+            import) and the documents they name as rules for this change; the ticket,
+            $ARTIFACTS_DIR/deliver/ticket.md; the plan, $ARTIFACTS_DIR/deliver/plan.md. Then
+            read the whole change: `git fetch -q origin`, `git diff origin/HEAD...HEAD`, and the
+            code around it that it calls or that calls it.
 
-            Then bring $ARTIFACTS_DIR/deliver/findings.json up to date. The pull request
-            shows it, so write for a person who has not read the code. It is a JSON array;
-            keep every entry already there.
-            - Each new finding: {"by": "agent", "round": <this round>, "finding": "<what was
-              wrong and what it did, one sentence under 20 words>", "status": "open"}.
-            - Each earlier "agent" entry you confirmed is resolved: set "status" to "fixed",
-              "commit" to the commit that did it and "note" to what changed, under 12 words.
-            - A finding that does not block and stays: "status" "declined", with the reason
-              in "note".
-            With no findings, write [] when the file does not exist. A failing check is one
-            entry. Add a line to $ARTIFACTS_DIR/deliver/notes.md for a real problem you saw
-            outside this ticket, and for nothing else.
+            Your earlier results are in $ARTIFACTS_DIR/deliver/review-bugs.json, when it exists.
+            Then this is a later round: check each open finding against the new commits, look
+            hard at what those commits changed, and return every earlier finding again under its
+            own id, with its status brought up to date.
+
+            Return:
+            - findings: each real problem. "id" is B1, B2 and so on. "finding" says what is
+              wrong and what a person would see, in one sentence under 20 words, for someone who
+              has not read the code: the pull request shows it. "detail" is for the builder: the
+              file and line, the exact steps or input that go wrong, and what right looks like.
+              "blocks" is true when it must be fixed before a merge, false when it is minor.
+              "status" is open; fixed when you saw the fix work, with its "commit" and a "note"
+              on what changed, under 12 words; or declined, with the reason in "note", when you
+              now see it is not a problem. Style preferences are not findings. Prove a finding
+              from the code or by running it; do not report a guess. An empty list is a fine
+              result when you looked and found nothing.
+            - unchecked: what in your part you could not check, one short sentence each, such as
+              a real phone. The pull request shows these too.
+            - notes: a real problem outside this ticket, one sentence each.
+            Use no folder paths from this machine in anything but "detail".
+          output_format:
+            type: object
+            properties:
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    finding: { type: string }
+                    detail: { type: string }
+                    blocks: { type: boolean }
+                    status: { type: string, enum: [open, fixed, declined] }
+                    commit: { type: string }
+                    note: { type: string }
+                  required: [id, finding, detail, blocks, status]
+              unchecked: { type: array, items: { type: string } }
+              notes: { type: array, items: { type: string } }
+            required: [findings, unchecked, notes]
+
+        - id: review-tests
+          depends_on: [implement]
+          context: fresh
+          model: large
+          prompt: |
+            You are the test reviewer. Your one job is to find out whether the tests would catch
+            this change breaking.
+            1. Make your own copy, so the others are not disturbed: `git worktree add --detach
+               "$ARTIFACTS_DIR/mutants" HEAD`, after removing one left by an earlier round with
+               `git worktree remove --force "$ARTIFACTS_DIR/mutants"`. Give it this worktree's
+               installed dependencies with a copy-on-write copy (`cp -cR` on a Mac), never a link.
+            2. List the behaviors this change adds or alters. For the ones that matter most, up to
+               ten, break the code in your copy, one at a time: drop a condition, swap a value,
+               skip a save, remove a permission check. Run only the test files that should notice,
+               one command at a time, and put the code back. A break that no test notices is a
+               finding: it blocks when it would lose data, let the wrong person in or defeat an
+               Acceptance item, and is minor otherwise.
+            3. Also a finding: a test that asserts nothing real, only repeats the code, or tests a
+               stand-in that behaves unlike the real thing.
+            Never break anything in a shared database or service. Try a database rule only in a
+            transaction that is rolled back, and only when the repo's rules allow it; else read the
+            test and say in "unchecked" that you did not run it.
+            When done, remove your copy with the same `git worktree remove --force` command.
+
+            Another agent made this change; you did not. Two other reviewers work at the same
+            time on other parts, so stay on yours. Do not commit, or edit code in this worktree.
+
+            Read first: the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+            import) and the documents they name as rules for this change; the ticket,
+            $ARTIFACTS_DIR/deliver/ticket.md; the plan, $ARTIFACTS_DIR/deliver/plan.md. Then
+            read the whole change: `git fetch -q origin`, `git diff origin/HEAD...HEAD`, and the
+            code around it that it calls or that calls it.
+
+            Your earlier results are in $ARTIFACTS_DIR/deliver/review-tests.json, when it exists.
+            Then this is a later round: check each open finding against the new commits, look
+            hard at what those commits changed, and return every earlier finding again under its
+            own id, with its status brought up to date.
+
+            Return:
+            - findings: each real problem. "id" is T1, T2 and so on. "finding" says what is
+              wrong and what a person would see, in one sentence under 20 words, for someone who
+              has not read the code: the pull request shows it. "detail" is for the builder: the
+              file and line, the exact steps or input that go wrong, and what right looks like.
+              "blocks" is true when it must be fixed before a merge, false when it is minor.
+              "status" is open; fixed when you saw the fix work, with its "commit" and a "note"
+              on what changed, under 12 words; or declined, with the reason in "note", when you
+              now see it is not a problem. Style preferences are not findings. Prove a finding
+              from the code or by running it; do not report a guess. An empty list is a fine
+              result when you looked and found nothing.
+            - unchecked: what in your part you could not check, one short sentence each, such as
+              a real phone. The pull request shows these too.
+            - notes: a real problem outside this ticket, one sentence each.
+            Use no folder paths from this machine in anything but "detail".
+          output_format:
+            type: object
+            properties:
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    finding: { type: string }
+                    detail: { type: string }
+                    blocks: { type: boolean }
+                    status: { type: string, enum: [open, fixed, declined] }
+                    commit: { type: string }
+                    note: { type: string }
+                  required: [id, finding, detail, blocks, status]
+              unchecked: { type: array, items: { type: string } }
+              notes: { type: array, items: { type: string } }
+            required: [findings, unchecked, notes]
+
+        - id: review-ticket
+          depends_on: [implement]
+          context: fresh
+          model: large
+          prompt: |
+            You are the ticket and rules reviewer. Your one job is to check that this change does
+            what the ticket says, all of it and nothing else, and follows the repo's rules.
+            1. Run every check the repo's instructions require before pushing, one at a time. You
+               are the only reviewer who does. A failure is a finding that blocks. A device check
+               whose saved log passed on this same code need not run again: say so in "unchecked".
+            2. Take each Acceptance item in the ticket, in order, and prove it from the code and a
+               test, not from a commit message. Return every one in "acceptance": "item" is a
+               short form of it, "met" is true only with proof, and "proof" names the test or the
+               code that shows it, under 20 words.
+            3. Check the ticket's Decisions, Copy and Out of scope: the exact words on screen, and
+               no edit outside the ticket. A departure from the plan is a finding unless its
+               Deviations note justifies it.
+            4. Check the change against each hard rule in the repo's instructions, docs included.
+            5. Check each choice under "Decided without asking" in plan.md, and any product choice
+               the change makes without saying so, against $ARTIFACTS_DIR/deliver/low-risk.md. When
+               a rule fails, write the question, with your recommendation, to
+               $ARTIFACTS_DIR/deliver/blocked.md.
+
+            Another agent made this change; you did not. Two other reviewers work at the same
+            time on other parts, so stay on yours. Do not commit, or edit code in this worktree.
+
+            Read first: the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+            import) and the documents they name as rules for this change; the ticket,
+            $ARTIFACTS_DIR/deliver/ticket.md; the plan, $ARTIFACTS_DIR/deliver/plan.md. Then
+            read the whole change: `git fetch -q origin`, `git diff origin/HEAD...HEAD`, and the
+            code around it that it calls or that calls it.
+
+            Your earlier results are in $ARTIFACTS_DIR/deliver/review-ticket.json, when it exists.
+            Then this is a later round: check each open finding against the new commits, look
+            hard at what those commits changed, and return every earlier finding again under its
+            own id, with its status brought up to date.
+
+            Return:
+            - findings: each real problem. "id" is R1, R2 and so on. "finding" says what is
+              wrong and what a person would see, in one sentence under 20 words, for someone who
+              has not read the code: the pull request shows it. "detail" is for the builder: the
+              file and line, the exact steps or input that go wrong, and what right looks like.
+              "blocks" is true when it must be fixed before a merge, false when it is minor.
+              "status" is open; fixed when you saw the fix work, with its "commit" and a "note"
+              on what changed, under 12 words; or declined, with the reason in "note", when you
+              now see it is not a problem. Style preferences are not findings. Prove a finding
+              from the code or by running it; do not report a guess. An empty list is a fine
+              result when you looked and found nothing.
+            - unchecked: what in your part you could not check, one short sentence each, such as
+              a real phone. The pull request shows these too.
+            - notes: a real problem outside this ticket, one sentence each.
+            Use no folder paths from this machine in anything but "detail".
+          output_format:
+            type: object
+            properties:
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    finding: { type: string }
+                    detail: { type: string }
+                    blocks: { type: boolean }
+                    status: { type: string, enum: [open, fixed, declined] }
+                    commit: { type: string }
+                    note: { type: string }
+                  required: [id, finding, detail, blocks, status]
+              acceptance:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    item: { type: string }
+                    met: { type: boolean }
+                    proof: { type: string }
+                  required: [item, met, proof]
+              unchecked: { type: array, items: { type: string } }
+              notes: { type: array, items: { type: string } }
+            required: [findings, acceptance, unchecked, notes]
+
+        # The builder reads this node's output as the last round's findings.
+        - id: review
+          depends_on: [review-bugs, review-tests, review-ticket]
+          script: build-review
+          runtime: bun
+          timeout: 60000
+          with:
+            bugs: "$review-bugs.output"
+            tests: "$review-tests.output"
+            ticket: "$review-ticket.output"
           output_format:
             type: object
             properties:

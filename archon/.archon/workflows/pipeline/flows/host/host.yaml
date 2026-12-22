@@ -89,7 +89,8 @@ nodes:
                `git push origin HEAD:refs/heads/<branch>`.
             4. Add each finding to the JSON array in $ARTIFACTS_DIR/deliver/findings.json,
                keeping what is there: {"by": "cli", "finding": "<what was wrong and what it
-               did, one sentence under 20 words>", "status": "fixed" or "declined",
+               did, one sentence under 20 words>", "blocks": true when it had to
+               be fixed before a merge, else false, "status": "fixed" or "declined",
                "commit": "<the fix>", "note": "<what changed, or why not, under 15 words>"}.
                The delivery comment on the pull request shows it, so write for a person
                who has not read the code, and post no comment of your own.
