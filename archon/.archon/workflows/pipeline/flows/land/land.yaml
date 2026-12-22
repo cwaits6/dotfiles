@@ -56,8 +56,8 @@ nodes:
             database after a rebase.
             1. `git fetch origin`, then `git rebase origin/<default branch>`. Resolve each
                conflict on the merits; regenerate generated files instead of hand-merging.
-            2. When this branch adds a migration and it no longer sorts after the newest one
-               on the default branch, rename it to a later timestamp, as the repo's rules say.
+            2. When this branch adds a migration and its timestamp is not later than the
+               newest one on the default branch (the same timestamp counts), rename it to a later timestamp, as the repo's rules say.
             3. Run every check the repo requires before pushing, and fix what fails.
             4. Push with `git push --force-with-lease origin HEAD:refs/heads/<branch>` and
                confirm with `git ls-remote` that the remote head is your head.

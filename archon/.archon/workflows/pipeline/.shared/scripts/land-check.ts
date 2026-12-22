@@ -63,7 +63,9 @@ const shared = theirs.filter((f) => mine.has(f));
 const myMigrations = [...mine].filter((f) => f.startsWith(`${migrations}/`)).sort();
 const newMigrations = theirs.filter((f) => f.startsWith(`${migrations}/`));
 const newest = lines(sh("git", ["ls-tree", "--name-only", `${base}:${migrations}`])).sort().pop() ?? "";
-const outOfOrder = myMigrations.length > 0 && myMigrations[0].split("/").pop()! <= newest;
+// By timestamp, not file name: two migrations with one timestamp are one version to the database.
+const version = (f: string) => f.split("/").pop()!.split("_")[0];
+const outOfOrder = myMigrations.length > 0 && version(myMigrations[0]) <= version(newest);
 if (pr.mergeable === "CONFLICTING" || shared.length || (myMigrations.length && newMigrations.length) || outOfOrder) {
   declare("rebase", { ...detail, shared, new_migrations: newMigrations, out_of_order: outOfOrder });
 }
