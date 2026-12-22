@@ -135,7 +135,12 @@ archon workflow attention --watch --json
   the design flow (step 8), not from shape. The maintainer makes mockups in Claude Design; never make one here. For `not-ready`, read
   the last review findings in the run's artifacts and tell the user what the reviewer could
   not pass, with your suggestion.
-- Stop the watcher when no shape run you started is still open.
+- When a line is a `terminal` design run that ended `published` (any design run in this
+  project, including one that shape started by itself, not only runs you started): build or
+  update its mockup at once (step 9). When the canvas is ready, send one push: "<milestone>:
+  mockup ready to review".
+- Keep the watcher while any shape or design run in this project is open, or while a
+  shape run you started could still start design; stop it after that.
 
 ## 7. Refresh existing tickets
 
@@ -225,17 +230,25 @@ right after design ends `published`, with no word from the user:
    the cast and copy exactly as the prompt gives them, and one note listing the Choices to
    confirm, numbered as in the prompt; check the canvas before reporting; report the
    canvas link and anything it could not draw.
-3. Give the user the canvas link in chat, with the numbered choices to confirm. Never put
-   the link in Linear: not in a ticket, a comment or a project document.
-4. The user's review is the last step before Todo. Each choice they settle, and each change
+   When the milestone already has a canvas (its scope is in `canvases.json`, below), update
+   that canvas instead: the subagent redraws only the screens and choices the new prompt
+   changed and keeps every other board, including edits the user asked for on the canvas.
+3. Record the canvas in `~/.archon/ideas/<project key with / as ->/canvases.json`, keyed by
+   the run's `design/gather.json` `scope`: `{"slug", "title", "run": <the design run id>}`.
+   A milestone is due for a mockup when its newest published design run is not the run
+   recorded here.
+4. Give the user the canvas link in chat, with the numbered choices to confirm, and send a
+   push (step 6). Never put the link in Linear: not in a ticket, a comment or a project
+   document.
+5. The user's review is the last step before Todo. Each choice they settle, and each change
    they ask for on the canvas, is a decision: send them to design as answers (`workflow
    answer` on design's ask if one is open, else a design run with `--input-file
    decisions=`), which writes them into the tickets through shape. A canvas change
    alone, with no ticket change, is edited on the canvas by the subagent.
-5. When the tickets carry every decision and the user approves the canvas, the milestone
+6. When the tickets carry every decision and the user approves the canvas, the milestone
    is groomed: the user moves its tickets to Todo.
 
-When no session is open as design publishes, build the canvas the next time one starts:
-`archon workflow runs --all --json` lists design runs that ended `published`; build each
-one that has no canvas yet (list_artifacts with query "<milestone or ticket>: mockup").
+When no session was open as design published, nothing builds the mockup until the user
+asks. Then `archon workflow runs --json` lists the design runs that ended `published`; read
+each one's `design/gather.json` `scope` and compare its run with `canvases.json`.
 
