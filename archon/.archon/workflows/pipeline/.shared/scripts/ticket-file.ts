@@ -1,7 +1,7 @@
 // Create the drafted ticket in Linear, or rewrite the existing one the draft
 // names. The only step of the pack that writes to Linear, so a ticket changes
 // once and only from a passed draft. An update saves the old description first.
-import { createIssue, updateIssue } from "../linear.ts";
+import { createIssue, getIssue, updateIssue } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/shape`;
 const teamKey = process.env.INPUTS_LINEAR_TEAM?.trim();
@@ -21,6 +21,18 @@ const LAUNCH_LABELS = (process.env.INPUTS_LAUNCH_LABELS || "")
   .split(",")
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);
+// A ticket the maintainer has already released keeps its state and its launch label: an
+// answered plan question changes what it says, not whether it is released.
+if (meta.update) {
+  const isLaunch = (l: string) => LAUNCH_LABELS.includes(l.toLowerCase());
+  const now = (await getIssue(meta.update)).labels.filter(isLaunch).map((l: string) => l.toLowerCase());
+  if (now.length) {
+    meta.state = "";
+    meta.labels = (meta.labels ?? []).filter((l: string) => !now.includes(l.toLowerCase()));
+    meta.remove_labels = (meta.remove_labels ?? []).filter((l: string) => !isLaunch(l));
+    await Bun.write(`${dir}/ticket.json`, JSON.stringify(meta, null, 2));
+  }
+}
 if (meta.state && !ALLOWED_STATES.includes(String(meta.state).toLowerCase())) {
   console.error(`Refused: shape files tickets only into ${ALLOWED_STATES.join(", ")}, not "${meta.state}".`);
   process.exit(1);

@@ -18,7 +18,8 @@ const wantState = meta.state || (meta.update ? "" : "Backlog");
 if (wantState && lc(live.state) !== lc(wantState)) problems.push(`state is ${live.state}, the draft says ${wantState}`);
 for (const l of meta.labels ?? []) if (!live.labels.some((x: string) => lc(x) === lc(l))) problems.push(`label ${l} is missing`);
 for (const l of meta.remove_labels ?? []) if (live.labels.some((x: string) => lc(x) === lc(l))) problems.push(`label ${l} was not removed`);
-for (const l of live.labels) if (launch.includes(lc(l))) problems.push(`carries the launch label ${l}, which only the maintainer adds`);
+// On an update the label is the maintainer's own; ticket-file refuses to add one.
+if (!meta.update) for (const l of live.labels) if (launch.includes(lc(l))) problems.push(`carries the launch label ${l}, which only the maintainer adds`);
 if (meta.project && lc(live.project ?? "") !== lc(meta.project)) problems.push(`project is ${live.project ?? "none"}, the draft says ${meta.project}`);
 if (!meta.update && !live.assignee) problems.push("has no assignee");
 for (const b of meta.blocked_by ?? []) if (!live.blockedBy.some((x: any) => x.id === b)) problems.push(`blocked-by link to ${b} is missing`);
