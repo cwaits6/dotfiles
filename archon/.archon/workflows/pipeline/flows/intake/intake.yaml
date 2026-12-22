@@ -8,8 +8,8 @@ description: |
   again here; it waits for the maintainer.
 
   No model: a pass with nothing to start ends in seconds, so the binding
-  intake-every-5-minutes runs it on a timer. Each ready ticket starts the deliver
-  workflow on the item deliver-<ticket>, with the ticket as its brief.
+  intake-every-5-minutes runs it on a timer. Each ready ticket starts plan on the
+  item deliver-<ticket> and the branch feature/<ticket> cut from main.
 
   By hand: mode "list" (the default) only reports what it would start; mode "start"
   starts it. --input only=<IDs> limits a pass to those tickets.
@@ -29,8 +29,8 @@ inputs:
     default: Todo
     description: The team state a ticket is in when the maintainer has released it to build.
   build_workflow:
-    default: deliver
-    description: The pack's deliver workflow, started on each ready ticket with the ticket as its brief.
+    default: plan
+    description: The first deliver stage, started on each ready ticket with the ticket id.
   max_open:
     default: "2"
     description: The most builds open at once.

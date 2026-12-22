@@ -14,7 +14,7 @@ const todo = env("INPUTS_TODO_STATE") || "Todo";
 const labels = env("INPUTS_LAUNCH_LABELS").split(",").map((l) => l.trim()).filter(Boolean);
 const migrations = env("INPUTS_MIGRATIONS_DIR") || "supabase/migrations";
 const mode = env("INPUTS_MODE") || "list";
-const build = env("INPUTS_BUILD_WORKFLOW") || "deliver";
+const build = env("INPUTS_BUILD_WORKFLOW") || "plan";
 const maxOpen = Number(env("INPUTS_MAX_OPEN") || "2");
 const only = env("INPUTS_ONLY").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 
@@ -43,7 +43,7 @@ const archon = (args: string[]) => JSON.parse(sh("archon", [...args, "--json"], 
 const keyOf = (r: any) => (r.item?.key ?? r.itemKey ?? r.item_key ?? "") as string;
 const openDeliver: string[] = [];
 for (const r of archon(["workflow", "status"]).runs ?? []) {
-  if ((r.workflow ?? r.workflow_name) !== build) continue;
+  if (![build, "build", "host", "land"].includes(r.workflow ?? r.workflow_name)) continue;
   let key = keyOf(r);
   if (!key) try { key = keyOf(archon(["workflow", "get", r.id])); } catch {}
   if (key.startsWith("deliver-")) openDeliver.push(key);
@@ -91,27 +91,10 @@ for (const i of [...seen.values()].sort((a, b) => Number(a.id.split("-")[1]) - N
   if (isMigration) migrationBusy = true;
   if (mode !== "start") continue;
 
-  // The brief is the whole ticket, then the closing lines the PR body opens with.
-  const issues = i.links.map((l: any) => l.url).filter((u: string) => /github\.com\/[^/]+\/[^/]+\/issues\/\d+/.test(u));
-  const brief = [
-    `# ${i.id}: ${i.title}`,
-    "",
-    `Build this Linear ticket. ${i.url}`,
-    "Follow the repo's AGENTS.md for the PR title, template, checks and docs. The ticket's",
-    "Decisions are final; do not add features it does not name.",
-    "",
-    i.description,
-    "",
-    "## Closing lines",
-    "",
-    `Closes ${i.id}`,
-    ...issues.map((u: string) => `Closes #${u.split("/").pop()}`),
-  ].join("\n");
-  const path = `${dir}/briefs/${i.id}.md`;
-  await Bun.write(path, brief);
+  // plan reads the ticket itself; the ticket is the whole brief.
   const out = sh("archon", [
     "workflow", "run", "--workflow", build, "--project", project.key, "--item", item,
-    "--branch", `feature/${i.id.toLowerCase()}`, "--input-file", `target=${path}`, "--json",
+    "--branch", `feature/${i.id.toLowerCase()}`, "--from", "main", "--input", `ticket=${i.id}`, "--no-follow", "--json",
   ], home);
   started.push({ ticket: i.id, run: out.match(/"runId":\s*"([^"]+)"/)?.[1] ?? "" });
 }

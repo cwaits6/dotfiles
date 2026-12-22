@@ -1,0 +1,153 @@
+name: plan
+description: |
+  The first deliver stage: ground one Linear ticket in the code on main and write the
+  plan the build stage follows. The ticket is the whole work order. Ends "planned" (build
+  starts in the same worktree), "done" (main already does what the ticket asks),
+  "waiting" (an open pull request changes the same files; intake starts plan again when
+  it merges) or "asked" (a product decision the ticket leaves open; the answer starts
+  plan again with it).
+
+  Started by intake on the item deliver-<ticket>, on the branch feature/<ticket> cut from
+  main. By hand: --item deliver-<ticket> --branch feature/<ticket> --input ticket=<ID>.
+  mode "draft" stops after the plan and starts nothing.
+
+  NOT for: writing code, opening a pull request or changing the ticket.
+
+mutates_checkout: false
+
+inputs:
+  ticket:
+    default: ""
+    description: The Linear ticket id, such as T42-1.
+  mode:
+    default: file
+    description: "file: a finished plan starts build. draft: the plan is written to the artifacts only."
+  decisions:
+    default: "[]"
+    description: Answers to this stage's questions, as JSON. Bindings fill it.
+
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [planned, done, waiting, drafted] }
+
+nodes:
+  # Every deliver stage is its own run with its own artifacts folder; the ticket's working
+  # files live in the worktree's git folder, which every stage of the ticket shares.
+  - id: store
+    bash: |
+      S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
+      [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
+      # A new plan starts clean; answers come back through decisions.
+      find "$S" -mindepth 1 -delete
+
+  - id: ticket
+    depends_on: [store]
+    script: plan-ticket
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        labels: { type: array, items: { type: string } }
+        closing: { type: array, items: { type: string } }
+      required: [id, title, labels, closing]
+
+  - id: plan
+    depends_on: [ticket]
+    model: large
+    asks: true
+    prompt: |
+      You plan the build of one ticket before anyone writes code. Do not edit code, commit,
+      or change Linear or GitHub.
+
+      The ticket: $ARTIFACTS_DIR/deliver/ticket.md (its full text; its Decisions are
+      final). Its labels and closing lines: $ARTIFACTS_DIR/deliver/ticket.json.
+
+      ANSWERS to this stage's earlier questions (JSON; final, never ask again):
+      $INPUTS.decisions
+
+      1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+         import, including untracked local ones such as AGENTS.local.md) and every
+         document they name as rules for this kind of change. They are binding.
+      2. Ground the ticket in the code as it is now. `git fetch -q origin` and read
+         origin's default branch: this worktree was cut from it. Check that every file,
+         function, table, route and screen the ticket names exists and behaves as the
+         ticket says. Check whether main, or an open pull request (`gh pr list`), already
+         does part of it.
+      3. Write $ARTIFACTS_DIR/deliver/plan.md:
+         - the approach in a few sentences;
+         - each file to add or change, and what changes in it;
+         - for every Acceptance item: how it is met, and the test that proves it;
+         - the database change, if any, in the order the repo's rules require;
+         - the checks the repo's instructions require for this change, by name;
+         - the docs pages that change, from the repo's docs rules;
+         - the pull request title and template, from the repo's PR rules and the
+           ticket's Type label;
+         - each fact in the ticket that turned out wrong, and what is true instead.
+      4. Write $ARTIFACTS_DIR/deliver/plan.json:
+         {"files": [every repo path the plan adds or changes], "migration": true|false,
+          "phone": true|false (any file under the phone app), "pr_title": "..."}
+
+      Leave an ask only for a product decision the ticket leaves open and the code and
+      rules do not settle: what a person sees or may do, what is stored or shown to whom.
+      Give options and your recommendation. Do not ask about implementation; decide it
+      and write why in plan.md. Drift in the ticket (a renamed file, a moved function) is
+      not an ask; note it in plan.md.
+
+      Answer done true only when main already does everything the ticket asks; give the
+      evidence in why.
+    output_format:
+      type: object
+      properties:
+        done: { type: boolean }
+        why: { type: string }
+        pr_title: { type: string }
+      required: [done, why, pr_title]
+
+  - id: gate
+    depends_on: [plan]
+    script: |
+      const p = $plan.output;
+      const route = p.asks && p.asks.length ? "ask" : (p.done ? "done" : "overlap");
+      console.log(JSON.stringify({ route }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        route: { type: string, enum: [ask, done, overlap] }
+      required: [route]
+
+  - id: overlap
+    depends_on: [gate]
+    when: "$gate.output.route == 'overlap'"
+    script: plan-overlap
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        waiting: { type: array, items: { type: object } }
+      required: [waiting]
+
+  - id: result
+    depends_on: [ticket, plan, gate, overlap]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const t = $ticket.output;
+      const route = ([$gate.output][0] || {}).route;
+      const p = $plan.output;
+      const o = [$overlap.output][0] || { waiting: [] };
+      let stage, why;
+      if (route === "ask") { stage = "asked"; why = `${p.asks.length} product decision(s) ${t.id} leaves open.`; }
+      else if (route === "done") { stage = "done"; why = `Main already does what ${t.id} asks: ${p.why}`; }
+      else if (o.waiting.length) { stage = "waiting"; why = `${t.id} changes files open pull requests change: ${o.waiting.map((w) => `#${w.number} (${w.files.join(", ")})`).join("; ")}.`; }
+      else if ((process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Plan written: ${process.env.ARTIFACTS_DIR}/deliver/plan.md.`; }
+      else { stage = "planned"; why = `${t.id} planned: ${p.pr_title}.`; }
+      console.log(JSON.stringify({ stage, why, asks: route === "ask" ? p.asks : [] }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [asked, done, waiting, drafted, planned] }
+        why: { type: string }
+      required: [stage, why]

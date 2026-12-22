@@ -50,6 +50,15 @@ inputs:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets
     default: "25"
+  device_check:
+    description: The repo's local device check command, run from the worktree root, that a phone change passes on its head before it merges. Empty when the repo has none.
+    section: Deliver
+    default: ""
+  device_paths:
+    type: list
+    description: Path prefixes of the phone app. A change under one needs the device check.
+    section: Deliver
+    default: ""
 
 bindings:
   # Answers to shape's questions start shape again on the same idea, with every
@@ -115,3 +124,96 @@ bindings:
       interval_seconds: 300
     inputs:
       mode: list
+
+  # The deliver chain. Each stage starts the next in the same worktree and item, so a
+  # ticket keeps one branch and one store of working files from plan to merge. An
+  # answered question starts the stage that asked it again, in its own worktree.
+  build-after-plan:
+    workflow: build
+    resource: build
+    capacity: 2
+    overlap: queue
+    run_ended:
+      workflow: plan
+      outcome: planned
+      checkout: ended-run
+
+  host-after-build:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    run_ended:
+      workflow: build
+      outcome: opened
+      checkout: ended-run
+
+  land-after-host:
+    workflow: land
+    resource: land
+    capacity: 1
+    overlap: queue
+    run_ended:
+      workflow: host
+      outcome: reviewed
+      checkout: ended-run
+
+  host-after-land:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    run_ended:
+      workflow: land
+      outcome: back
+      checkout: ended-run
+
+  plan-after-answers:
+    workflow: plan
+    resource: plan
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: plan
+      settled: answered
+      checkout: asking-run
+    inputs:
+      ticket: { input: ticket }
+      mode: { input: mode }
+      decisions: { item: answers }
+
+  build-after-answers:
+    workflow: build
+    resource: build
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: build
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }
+
+  host-after-answers:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    asks_settled:
+      workflow: host
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }
+
+  land-after-answers:
+    workflow: land
+    resource: land
+    capacity: 1
+    overlap: queue
+    asks_settled:
+      workflow: land
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }

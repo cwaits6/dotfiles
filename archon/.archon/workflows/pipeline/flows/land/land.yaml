@@ -1,0 +1,175 @@
+name: land
+description: |
+  The last deliver stage: the maintainer's merge rule as steps. Rebase onto main when main
+  changed a file the branch changes or gained a migration, or the branch's migration no
+  longer sorts last. Run the repo's local device check on a phone change, one at a time.
+  Wait for every check that blocks (Mac jobs are advisory; one that ran and failed is
+  asked about). Check the closing lines, count unresolved threads again just before, and
+  squash merge pinned to the checked head. Ends "merged", "back" (a failing check or an
+  open thread: host takes it again) or "asked".
+
+  Started by host's "reviewed" end, in host's worktree (binding land-after-host).
+
+  NOT for: the release pull request, dependency updates, or a pull request no ticket owns.
+
+inputs:
+  decisions:
+    default: "[]"
+    description: Answers to this stage's questions, as JSON. Bindings fill it.
+
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [merged, back] }
+
+nodes:
+  - id: store
+    bash: |
+      S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
+      [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
+      rm -f "$S/land-state"
+
+  - id: rounds
+    depends_on: [store]
+    loop_group:
+      max_iterations: 48
+      fresh_context: true
+      until_bash: 'grep -qxE "ready|back|advisory-red|blocked" "$ARTIFACTS_DIR/deliver/land-state" 2>/dev/null'
+      nodes:
+        - id: check
+          script: land-check
+          runtime: bun
+          timeout: 180000
+          output_format:
+            type: object
+            properties:
+              state: { type: string, enum: [ready, rebase, device, waiting, back, advisory-red, blocked] }
+            required: [state]
+
+        - id: rebase
+          depends_on: [check]
+          when: "$check.output.state == 'rebase'"
+          model: large
+          prompt: |
+            Rebase this worktree's branch onto origin's default branch. Why: $check.output
+
+            Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+            import, including untracked local ones such as AGENTS.local.md) first; they are
+            binding, above all their rules for migrations, generated files and the local
+            database after a rebase.
+            1. `git fetch origin`, then `git rebase origin/<default branch>`. Resolve each
+               conflict on the merits; regenerate generated files instead of hand-merging.
+            2. When this branch adds a migration and it no longer sorts after the newest one
+               on the default branch, rename it to a later timestamp, as the repo's rules say.
+            3. Run every check the repo requires before pushing, and fix what fails.
+            4. Push with `git push --force-with-lease origin HEAD:refs/heads/<branch>` and
+               confirm with `git ls-remote` that the remote head is your head.
+            When a conflict needs a decision only the maintainer can make, `git rebase
+            --abort` and write the question with your recommendation to
+            $ARTIFACTS_DIR/deliver/blocked.md.
+
+        - id: device
+          depends_on: [check]
+          when: "$check.output.state == 'device'"
+          timeout: 3600000
+          bash: |
+            D="$ARTIFACTS_DIR/deliver"; HEAD=$(git rev-parse HEAD)
+            if [ -z "$INPUTS_DEVICE_CHECK" ]; then
+              echo "This change touches the phone app, and device_check is not set for this repo." > "$D/blocked.md"
+              echo '{"result":"unset"}'; exit 0
+            fi
+            bash -c "$INPUTS_DEVICE_CHECK" > "$D/device-$HEAD.log" 2>&1; S=$?
+            # The repo's check holds a lock and exits 75 while another check runs.
+            if [ "$S" = 0 ]; then touch "$D/device-passed-$HEAD"; echo '{"result":"passed"}'
+            elif [ "$S" = 75 ]; then echo '{"result":"busy"}'
+            else echo '{"result":"failed"}'; fi
+          output_format:
+            type: object
+            properties:
+              result: { type: string, enum: [passed, busy, failed, unset] }
+            required: [result]
+
+        - id: device-fix
+          depends_on: [device]
+          when: "$device.output.result == 'failed'"
+          model: large
+          prompt: |
+            The repo's local device check failed on this worktree's head. Its log is
+            $ARTIFACTS_DIR/deliver/device-<head>.log (`git rev-parse HEAD` gives the head).
+            Read the repo's agent instructions first; they are binding.
+
+            Find the cause. A failure this branch caused is your work: fix it, run the checks
+            the repo requires for what you touched, commit in the repo's convention with its
+            sign-off, push with `git push origin HEAD:refs/heads/<branch>`. A failure the
+            branch cannot have caused (the simulator or the machine) gets one more run on
+            the next round; the same failure twice on the same head goes to
+            $ARTIFACTS_DIR/deliver/blocked.md, with what you saw.
+
+        - id: pause
+          depends_on: [check, rebase, device, device-fix]
+          trigger_rule: none_failed_min_one_success
+          when: "$check.output.state == 'waiting' || $device.output.result == 'busy'"
+          wait:
+            duration_ms: 300000
+
+  - id: settled
+    depends_on: [rounds]
+    trigger_rule: all_done
+    bash: |
+      S=$(cat "$ARTIFACTS_DIR/deliver/land-state" 2>/dev/null || echo missing)
+      printf '{"state":"%s"}\n' "$S"
+    output_format:
+      type: object
+      properties:
+        state: { type: string }
+      required: [state]
+
+  - id: merge
+    depends_on: [settled]
+    when: "$settled.output.state == 'ready'"
+    script: land-merge
+    runtime: bun
+    timeout: 300000
+    output_format:
+      type: object
+      properties:
+        number: { type: number }
+        url: { type: string }
+        merge_commit: { type: string }
+      required: [number, url, merge_commit]
+
+  - id: stuck
+    depends_on: [settled]
+    when: "$settled.output.state != 'ready' && $settled.output.state != 'back'"
+    model: small
+    asks: true
+    prompt: |
+      Land could not merge the pull request of this worktree's branch: its last state is
+      "$settled.output.state". Read $ARTIFACTS_DIR/deliver/blocked.md if it exists, and the
+      pull request (`gh pr view`, `gh pr checks`). "advisory-red" means a Mac job ran and
+      failed: read its log (`gh run view <run> --log-failed`) and say what failed.
+
+      Leave one ask for the maintainer: what stops the merge, in two or three plain
+      sentences, with options and your recommendation.
+    output_format:
+      type: object
+      properties:
+        why: { type: string }
+      required: [why]
+
+  - id: result
+    depends_on: [settled, merge, stuck]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const s = $settled.output;
+      const m = [$merge.output][0] || {};
+      const k = [$stuck.output][0] || {};
+      let stage, why, asks = [];
+      if (m.number) { stage = "merged"; why = `Merged #${m.number} as ${m.merge_commit}: ${m.url}.`; }
+      else if (s.state === "back") { stage = "back"; why = "A check failed or a thread is open: host takes the pull request again."; }
+      else { stage = "asked"; why = k.why || `Land stopped at ${s.state}.`; asks = k.asks || []; }
+      console.log(JSON.stringify({ stage, why, asks }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [merged, back, asked] }
+        why: { type: string }
+      required: [stage, why]
