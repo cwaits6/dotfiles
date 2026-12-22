@@ -21,4 +21,6 @@ const waiting = prs
   .map((p: any) => ({ number: p.number, title: p.title, files: (p.files ?? []).map((f: any) => f.path).filter((f: string) => files.has(f)) }))
   .filter((p: any) => p.files.length);
 await Bun.write(`${dir}/waiting.json`, JSON.stringify(waiting, null, 2));
+// The worktree may be cleaned up while the ticket waits, so intake reads the run's own copy.
+await Bun.write(`${process.env.ARTIFACTS_DIR}/waiting.json`, JSON.stringify(waiting, null, 2));
 console.log(JSON.stringify({ waiting }));

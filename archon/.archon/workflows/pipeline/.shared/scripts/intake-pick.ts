@@ -86,9 +86,12 @@ const again = async (id: string, last: any): Promise<{ go: boolean; why: string 
     return { go: false, why: `its answers are not in the ticket yet (shape ${shape ? `${shape.outcome ?? shape.status}, run ${shape.id}` : "not started"})` };
   }
   if (last.outcome === "waiting") {
-    const wt = worktree(`feature/${id.toLowerCase()}`);
-    if (!wt) return { go: false, why: "waiting, and its worktree is gone" };
-    const file = `${sh("git", ["rev-parse", "--absolute-git-dir"], wt)}/deliver/waiting.json`;
+    let file = `${process.env.ARTIFACTS_DIR}/../${last.id}/waiting.json`;
+    if (!(await Bun.file(file).exists())) {
+      const wt = worktree(`feature/${id.toLowerCase()}`);
+      if (!wt) return { go: true, why: "" };
+      file = `${sh("git", ["rev-parse", "--absolute-git-dir"], wt)}/deliver/waiting.json`;
+    }
     const open = ((await Bun.file(file).json()) as any[]).filter((w) => prs.some((p: any) => p.number === w.number) && (w.files ?? []).some((f: string) => !isDocsPage(f)));
     return open.length ? { go: false, why: `waiting for ${open.map((w) => `#${w.number}`).join(", ")}` } : { go: true, why: "" };
   }
@@ -126,17 +129,18 @@ for (const i of [...seen.values()].sort((a, b) => Number(a.id.split("-")[1]) - N
   if (isMigration) migrationsOpen += 1;
   if (mode !== "start") continue;
 
-  // Nothing is committed before build, so a second plan can take main's new commits.
+  // Nothing is committed before build, so a second plan can take main's new commits. Archon
+  // removes the worktree of an ended run with nothing unpushed; then plan starts fresh.
   const branch = `feature/${i.id.toLowerCase()}`;
-  if (last) {
-    const wt = worktree(branch);
+  const wt = last ? worktree(branch) : "";
+  if (wt) {
     sh("git", ["fetch", "-q", "origin", "main"], wt);
     sh("git", ["merge", "-q", "--ff-only", "origin/main"], wt);
   }
   // plan reads the ticket itself; the ticket is the whole brief.
   const out = sh("archon", [
     "workflow", "run", "--workflow", build, "--project", project.key, "--item", item,
-    ...(last ? ["--adopt", last.id] : ["--branch", branch, "--from", "main"]), "--input", `ticket=${i.id}`, "--no-follow", "--json",
+    ...(wt ? ["--adopt", last.id] : ["--branch", branch, "--from", "main"]), "--input", `ticket=${i.id}`, "--no-follow", "--json",
   ], home);
   started.push({ ticket: i.id, run: out.match(/"runId":\s*"([^"]+)"/)?.[1] ?? "" });
 }
