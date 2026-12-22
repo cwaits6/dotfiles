@@ -109,7 +109,8 @@ nodes:
         Give options and your recommendation. Never ask about copy: when the ticket changes a
         screen, propose every string in research.md, and the draft puts each one in the Copy
         section marked "Confirm in design review". The maintainer settles wording in the mockup. Do not ask what the code, the rules or Linear
-        answer. Do not ask about implementation; decide it and say why in research.md.
+        answer. Do not ask about implementation or settle it: the plan step of delivery
+        decides how to build the ticket, against the code as it is then.
       - When size is "large", the idea is not a decision record, and more than two product
         decisions are open, leave one ask instead: whether to hold a design session first
         (the /idea skill) or to answer the questions here.
@@ -210,9 +211,17 @@ nodes:
             Write $ARTIFACTS_DIR/shape/ticket.md: the ticket body, without the title line, with
             the sections in this order and only these: $INPUTS.sections. Omit an optional
             section that has nothing in it.
-            - The ticket is the only input an agent run reads. Put every fact the build needs
-              in it: exact copy in the Copy section, exact file paths, the code to reuse, the
-              chosen approach, the tests to add or extend, and the docs pages, in Agent notes.
+            - The ticket says exactly what must happen; the building agent decides how. State
+              every behavior, edge case, exact copy string, permission and data rule (what is
+              kept, for how long, who can read it) in the sections above Agent notes.
+            - Agent notes only point: the existing files and code to start from or reuse, a
+              limit the build must respect, what must be proven by a test (the behavior, not
+              the test list), and the docs pages. Do not design the build: no names for new
+              tables, columns, functions, triggers or components, no signatures, no statement
+              order, no test-by-test list. Name an implementation choice only when it is a
+              real limit, such as an installed app version that already uses it.
+            - When you update a ticket that has such detail, leave what is still true and add
+              no more of it. Change only the detail that your decisions make wrong.
             - A person reads the sections above Agent notes. Keep them free of file paths and
               code names where plain words do the job.
             - Write each fact once. Put it in the one section the template gives it.
@@ -264,9 +273,11 @@ nodes:
             The deterministic lint said: $lint.output
 
             Judge:
-            1. Build: could an agent build this change from the ticket alone, with no question?
-               Every acceptance item is checkable by looking, and every behavior, copy string,
-               edge case and test the build needs is stated.
+            1. Build: could an agent who can read the code build this change with no product
+               question? Every acceptance item is checkable by looking, and every behavior,
+               edge case, copy string, permission and data rule is stated. How to build it is
+               not the ticket's job: a missing table, column, function, trigger, statement
+               order or test list is never a finding.
             2. Truth: spot-check at least five file paths, functions or routes the ticket names
                against this checkout (`git grep`, `ls`). A wrong fact is a finding.
             3. Reading: a person who knows the product, not the code, understands everything
@@ -284,7 +295,7 @@ nodes:
                fix is to match the other ticket, unless a decision says the other ticket is
                wrong; when matching would break this ticket's own decision, it is a product
                choice with no reasonable default. The draft states what this ticket builds
-               and the contract it offers the others (a function, a column, a rule). It never
+               and the behavior the others can rely on. It never
                says how another ticket builds its part: such a line is a finding, and its fix
                is to delete it. Another ticket's own run brings it into line, and a sibling
                that disagrees only with a decision dated in this run is not a finding: its
@@ -292,16 +303,18 @@ nodes:
 
             Every lint error is a finding. Every lint warning is a finding unless the rules
             allow it. The writing rules govern the text above Agent notes; in Agent notes,
-            sentence length and parentheses are not findings, but a choice left to the builder
-            is. Style preferences beyond the rules are not findings.
+            sentence length and parentheses are not findings. A product choice left to the
+            builder is a finding; an implementation choice left to the builder is right. New
+            build design this draft adds to Agent notes is a minor finding: its fix is to
+            delete it. Style preferences beyond the rules are not findings.
 
             The previous round's findings (empty on the first round):
             $LOOP_PREV.check.output
             First check that each of them is resolved; an unresolved one keeps its class.
 
             Sort every finding into one of two classes:
-            - blocking: a wrong fact; a behavior, edge case or test the build needs and the
-              ticket does not state; a lint error; a contradiction of a decision or of a
+            - blocking: a wrong fact about behavior, or about code the ticket points to; a
+              behavior, edge case or access rule the ticket does not state; a lint error; a contradiction of a decision or of a
               sibling ticket; a product choice with no reasonable default.
             - minor: wording, a sentence over the limit, a fact written twice, a note that
               could be more precise, and a product choice that has a reasonable default. For a

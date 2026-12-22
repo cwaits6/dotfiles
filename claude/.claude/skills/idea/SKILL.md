@@ -164,7 +164,7 @@ may change before anyone builds them.
    Rewrite <ID> "<title>" in the current ticket template and writing rules, so an agent can
    build it from the ticket alone. Set update_of to <ID>. Keep its scope and every decision it
    already holds; do not add features. Fix any fact that is wrong on main. Move inline strings
-   into Copy, dated decisions into Decisions, and build facts into Agent notes. A question the
+   into Copy, dated decisions into Decisions, and pointers to existing code into Agent notes (what must happen, never how to build it). A question the
    ticket leaves open is a question for the user, not a choice to make silently.
 
    ## Decisions

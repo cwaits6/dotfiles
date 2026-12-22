@@ -77,6 +77,12 @@ nodes:
       The ticket: $ARTIFACTS_DIR/deliver/ticket.md (its full text; its Decisions are
       final). Its labels and closing lines: $ARTIFACTS_DIR/deliver/ticket.json.
 
+      The ticket fixes what must happen: its Proposal, Decisions, Copy, Acceptance and
+      Constraints. You decide how, against the code as it is now. Treat build detail in its
+      Agent notes (names of new tables, functions or triggers, statement order, test lists)
+      as a suggestion: use it when it is still the best way, and say in plan.md where you
+      chose another. Never trade away a behavior, an access rule or a copy string for it.
+
       1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
          import, including untracked local ones such as AGENTS.local.md) and every
          document they name as rules for this kind of change. They are binding.

@@ -37,8 +37,10 @@ nodes:
           model: large
           prompt: |
             You build one ticket in this worktree, on its own branch cut from the default
-            branch. The ticket is the contract: $ARTIFACTS_DIR/deliver/ticket.md (its
-            Decisions are final). The plan: $ARTIFACTS_DIR/deliver/plan.md.
+            branch. The ticket is the contract for what must happen:
+            $ARTIFACTS_DIR/deliver/ticket.md (its Decisions are final). How it is built comes
+            from the plan, $ARTIFACTS_DIR/deliver/plan.md; where the plan and the ticket's
+            Agent notes differ on build detail, follow the plan.
 
             ANSWERS to this stage's earlier questions (JSON; final):
             $INPUTS.decisions
