@@ -3,7 +3,7 @@
 // every few minutes. A ticket is ready when it is in Todo with a launch label, every
 // ticket that blocks it is done, and no deliver run was ever started on it (a failed run
 // waits for the maintainer in `workflow runs --open`, never a retry). A ticket labelled
-// migration also waits while any open pull request or open deliver run carries one.
+// migration also waits while the migration slots are full.
 import { execFileSync } from "node:child_process";
 import { getIssue, listIssues } from "../linear.ts";
 
@@ -15,7 +15,8 @@ const labels = env("INPUTS_LAUNCH_LABELS").split(",").map((l) => l.trim()).filte
 const migrations = env("INPUTS_MIGRATIONS_DIR") || "supabase/migrations";
 const mode = env("INPUTS_MODE") || "list";
 const build = env("INPUTS_BUILD_WORKFLOW") || "plan";
-const maxOpen = Number(env("INPUTS_MAX_OPEN") || "2");
+const maxOpen = Number(env("INPUTS_MAX_OPEN") || "6");
+const migrationSlots = Number(env("INPUTS_MIGRATION_SLOTS") || "1");
 const only = env("INPUTS_ONLY").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 
 const sh = (cmd: string, args: string[], cwd?: string) =>
@@ -57,13 +58,17 @@ const history = (item: string) => {
   }
 };
 
-// An open pull request that adds a migration holds every migration ticket back.
+// Open pull requests and open builds that carry a migration fill the migration slots;
+// a migration ticket waits while they are full. Land merges them one at a time.
 const prs = JSON.parse(sh("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,files"], home));
 const migrationPrs = prs.filter((p: any) => (p.files ?? []).some((f: any) => f.path.startsWith(`${migrations}/`)));
-let migrationBusy = migrationPrs.length > 0;
+const inFlight = new Set<string>(migrationPrs.map((p: any) => p.headRefName));
 for (const key of openDeliver) {
-  try { if ((await getIssue(key.slice(8).toUpperCase())).labels.includes("migration")) migrationBusy = true; } catch { migrationBusy = true; }
+  const branch = `feature/${key.slice(8)}`;
+  if (inFlight.has(branch)) continue;
+  try { if ((await getIssue(key.slice(8).toUpperCase())).labels.includes("migration")) inFlight.add(branch); } catch { inFlight.add(branch); }
 }
+let migrationsOpen = inFlight.size;
 
 const seen = new Map<string, any>();
 for (const l of labels) for (const i of await listIssues({ team, state: todo, label: l, limit: 100 })) seen.set(i.id, i);
@@ -81,14 +86,14 @@ for (const i of [...seen.values()].sort((a, b) => Number(a.id.split("-")[1]) - N
   if (prior === null) { skipped.push({ ticket: i.id, why: "could not read its runs; the next pass tries again" }); continue; }
   if (prior.length) { skipped.push({ ticket: i.id, why: `already started (${prior[0].status} run ${prior[0].id})` }); continue; }
   const isMigration = i.labels.includes("migration");
-  if (isMigration && migrationBusy) {
-    skipped.push({ ticket: i.id, why: `adds a migration while another is in flight${migrationPrs.length ? ` (#${migrationPrs.map((p: any) => p.number).join(", #")})` : ""}` });
+  if (isMigration && migrationsOpen >= migrationSlots) {
+    skipped.push({ ticket: i.id, why: `adds a migration while ${migrationsOpen} migration branch(es) are open (${migrationSlots} at a time)` });
     continue;
   }
   if (!slots) { skipped.push({ ticket: i.id, why: `ready; waiting for a slot (${maxOpen} builds at a time)` }); continue; }
   ready.push(i.id);
   slots -= 1;
-  if (isMigration) migrationBusy = true;
+  if (isMigration) migrationsOpen += 1;
   if (mode !== "start") continue;
 
   // plan reads the ticket itself; the ticket is the whole brief.

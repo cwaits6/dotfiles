@@ -50,6 +50,10 @@ inputs:
     description: The longest sentence the ticket lint accepts outside the Copy section.
     section: Tickets
     default: "25"
+  migration_slots:
+    description: How many open branches may add a database migration at once. They merge one at a time.
+    section: Deliver
+    default: "1"
   device_check:
     description: The repo's local device check command, run from the worktree root, that a phone change passes on its head before it merges. Empty when the repo has none.
     section: Deliver
