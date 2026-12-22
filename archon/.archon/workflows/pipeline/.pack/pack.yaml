@@ -67,16 +67,16 @@ inputs:
     type: list
     description: Words that name the pull request checks delivery never waits for, such as jobs on scarce machines. One that ran and failed still goes to the maintainer before the merge. Empty makes every check block.
     section: Deliver
-    default: ""
+    default: simulator,iOS
   reviewer:
     description: "The one service that reviews a pull request: coderabbit, coderabbit-cli or kody. Empty needs no review."
     section: Deliver
-    default: ""
+    default: coderabbit
   reviewer_if_rate_limited:
     type: list
     description: Used only when the reviewer is rate limited and has not reviewed; the next one only when the one before it is out of reviews too. A pull request never needs more than one review.
     section: Deliver
-    default: ""
+    default: coderabbit-cli,kody
 
 bindings:
   # Answers to shape's questions start shape again on the same idea, with every
