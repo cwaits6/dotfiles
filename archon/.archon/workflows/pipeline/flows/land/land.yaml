@@ -61,6 +61,9 @@ nodes:
             3. Run every check the repo requires before pushing, and fix what fails.
             4. Push with `git push --force-with-lease origin HEAD:refs/heads/<branch>` and
                confirm with `git ls-remote` that the remote head is your head.
+            5. Add one line to $ARTIFACTS_DIR/deliver/notes.md when files conflicted (how
+               many, with which pull request, how they were settled), and one for a real
+               problem you saw outside this ticket. The pull request shows them.
             When a conflict needs a decision only the maintainer can make, `git rebase
             --abort` and write the question with your recommendation to
             $ARTIFACTS_DIR/deliver/blocked.md.

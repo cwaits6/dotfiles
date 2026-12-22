@@ -15,6 +15,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAdvisory } from "../advisory.ts";
 import { jobRan } from "../job-ran.ts";
+import { updateComment } from "../pr-comment.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 mkdirSync(D, { recursive: true });
@@ -24,8 +25,19 @@ const devicePaths = env("INPUTS_DEVICE_PATHS").split(",").map((p) => p.trim()).f
 const sh = (cmd: string, args: string[]) =>
   execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
 const json = (cmd: string, args: string[]) => JSON.parse(sh(cmd, args));
-const declare = (state: string, detail: object = {}) => {
+const NOW: Record<string, string> = {
+  rebase: "rebasing onto main", device: "running the device check", waiting: "waiting for checks", back: "back to review",
+  ready: "merging", "advisory-red": "stopped, waiting for the maintainer", blocked: "stopped, waiting for the maintainer",
+};
+const declare = (state: string, detail: any = {}) => {
   writeFileSync(`${D}/land-state`, `${state}\n`);
+  if (detail.pr) updateComment(D, detail.pr, {
+    now: NOW[state],
+    checks: detail.red?.length ? "❌" : detail.pending || state === "rebase" ? "🔄" : "✅",
+    ...(detail.open_threads ? { review: `🔄 ${detail.open_threads} open` } : {}),
+    device: state === "device" ? "🔄" : detail.phone === undefined ? "–" : detail.phone ? "✅" : "Not needed",
+    merge: state === "ready" ? "🔄" : "–",
+  });
   console.log(JSON.stringify({ state, ...detail }));
   process.exit(0);
 };
@@ -87,5 +99,5 @@ const phone = devicePaths.length > 0 && [...mine].some((f) => devicePaths.some((
 if (phone && !existsSync(`${D}/device-passed-${head}`)) declare("device", { ...detail });
 
 // An advisory check never blocks while it waits; one that ran and failed is looked at.
-if (advisoryRed.length) declare("advisory-red", { ...detail, advisory_red: advisoryRed });
+if (advisoryRed.length) declare("advisory-red", { ...detail, phone, advisory_red: advisoryRed });
 declare("ready", { ...detail, phone });

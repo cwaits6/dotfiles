@@ -87,9 +87,12 @@ nodes:
             3. If you fixed anything: run the checks the repo requires for what you
                touched, commit in the repo's convention with its sign-off, and push with
                `git push origin HEAD:refs/heads/<branch>`.
-            4. Post one pull request comment: "Reviewed with the local CodeRabbit
-               CLI.", then what was fixed
-               and what was declined with the reason.
+            4. Add each finding to the JSON array in $ARTIFACTS_DIR/deliver/findings.json,
+               keeping what is there: {"by": "cli", "finding": "<what was wrong and what it
+               did, one sentence under 20 words>", "status": "fixed" or "declined",
+               "commit": "<the fix>", "note": "<what changed, or why not, under 15 words>"}.
+               The delivery comment on the pull request shows it, so write for a person
+               who has not read the code, and post no comment of your own.
             5. Only then `touch $ARTIFACTS_DIR/deliver/cli-reviewed`.
 
         - id: threads

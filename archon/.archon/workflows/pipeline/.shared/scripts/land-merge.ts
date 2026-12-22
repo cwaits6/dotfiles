@@ -3,6 +3,7 @@
 // between the check and the merge. Fails, and merges nothing, when anything moved.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { updateComment } from "../pr-comment.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -28,4 +29,5 @@ const after = JSON.parse(sh("gh", ["pr", "view", String(number), "--json", "stat
 if (after.state !== "MERGED") fail(`pull request #${number} is ${after.state} after the merge`);
 const out = { number, url: after.url, merge_commit: after.mergeCommit?.oid ?? "" };
 writeFileSync(`${D}/merged.json`, JSON.stringify(out, null, 2));
+updateComment(D, number, { now: "merged", merge: "✅" });
 console.log(JSON.stringify(out));

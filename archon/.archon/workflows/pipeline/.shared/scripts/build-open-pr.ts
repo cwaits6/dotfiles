@@ -3,6 +3,8 @@
 // refuses to open a pull request without them, so the merge closes the ticket in Linear
 // and on GitHub. Draft keeps the review bots quiet until host marks it ready on green CI.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { updateComment } from "../pr-comment.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/deliver`;
 const sh = (cmd: string, args: string[]) =>
@@ -42,4 +44,8 @@ if (open.length) {
 }
 const out = { ...pr, head: local, branch };
 await Bun.write(`${dir}/pr.json`, JSON.stringify(out, null, 2));
+const passed = (() => { try { return readFileSync(`${dir}/verdict`, "utf8").trim() === "ready"; } catch { return false; } })();
+updateComment(dir, pr.number, passed
+  ? { now: "waiting for checks", build: "✅", checks: "🔄" }
+  : { now: "stopped, waiting for the maintainer", build: "❌ Not ready" });
 console.log(JSON.stringify(out));

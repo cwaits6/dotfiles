@@ -64,6 +64,10 @@ nodes:
             5. Commit in the repo's commit convention, with the sign-off it requires. Do not
                push or open a pull request; the next steps do.
 
+            Save every screenshot the repo's rules ask for in
+            $ARTIFACTS_DIR/deliver/screenshots, before and after, named for the screen and
+            width, from seeded data only: a later step publishes them on the pull request.
+
             Never force-push, rebase or amend a commit. If a product decision the ticket leaves
             open turns up, read $ARTIFACTS_DIR/deliver/low-risk.md. When every rule in it holds,
             take the option you would recommend and add it to the end of plan.md under
@@ -103,6 +107,19 @@ nodes:
             findings, or "none", to $ARTIFACTS_DIR/deliver/review.md. Ready means every check
             passes, every Acceptance item is met and nothing left would block a merge.
             Style preferences do not block.
+
+            Then bring $ARTIFACTS_DIR/deliver/findings.json up to date. The pull request
+            shows it, so write for a person who has not read the code. It is a JSON array;
+            keep every entry already there.
+            - Each new finding: {"by": "agent", "round": <this round>, "finding": "<what was
+              wrong and what it did, one sentence under 20 words>", "status": "open"}.
+            - Each earlier "agent" entry you confirmed is resolved: set "status" to "fixed",
+              "commit" to the commit that did it and "note" to what changed, under 12 words.
+            - A finding that does not block and stays: "status" "declined", with the reason
+              in "note".
+            With no findings, write [] when the file does not exist. A failing check is one
+            entry. Add a line to $ARTIFACTS_DIR/deliver/notes.md for a real problem you saw
+            outside this ticket, and for nothing else.
           output_format:
             type: object
             properties:
@@ -139,7 +156,8 @@ nodes:
          products, no AI attribution lines.
       4. When plan.md has "Decided without asking", add a section with that title listing
          each question, the choice and what settled it.
-      5. When the reviewer verdict below is false, add a section "Not ready" quoting
+      5. Leave the Screenshots section empty under its heading: a later step fills it.
+      6. When the reviewer verdict below is false, add a section "Not ready" quoting
          $ARTIFACTS_DIR/deliver/review.md and, if it exists, $ARTIFACTS_DIR/deliver/blocked.md.
 
       Reviewer verdict ready: $verdict.output.ready
@@ -156,6 +174,34 @@ nodes:
         url: { type: string }
         head: { type: string }
       required: [number, url, head]
+
+  - id: screenshots-pick
+    depends_on: [open-pr]
+    model: large
+    prompt: |
+      Choose the screenshots to show on pull request #$open-pr.output.number, from
+      $ARTIFACTS_DIR/deliver/screenshots. First `rm -rf $ARTIFACTS_DIR/deliver/pr-screenshots`.
+      If the folder is missing or empty, or the change has no screen, stop there.
+
+      What you choose goes to a public repo and stays in its history, so leave out any
+      image that is not clearly safe.
+      1. Read `gh pr diff <number> --name-only`, then choose the screens that best show the
+         change: at most 12 images, before and after where both exist, no near-duplicates.
+      2. Open every image you might choose with the Read tool. It passes only if each
+         person's name and each piece of written content is in the repo's seed data or
+         fixtures (`git grep`), or in a fixture this build made. Leave out tokens, keys,
+         invite or sign-in links, and any real address, phone or email.
+      3. Write $ARTIFACTS_DIR/deliver/pr-screenshots/manifest.json (mkdir -p its folder):
+         {"notes": "", "shots": [{"screen": "Event page", "width": 390, "before": "a.png", "after": "b.png"}]}
+         Paths are relative to the screenshots folder. "before" is null when there is none;
+         "after" is always set. "notes" is for a caveat a reviewer needs, else empty.
+      Do not edit the pull request or upload anything. When no image passes, write no manifest.
+
+  - id: screenshots
+    depends_on: [open-pr, screenshots-pick]
+    timeout: 300000
+    bash: |
+      python3 "$PACK_DIR/.shared/scripts/publish-pr-screenshots.py" --artifacts "$ARTIFACTS_DIR/deliver" --pr "$(jq -r .number "$ARTIFACTS_DIR/deliver/pr.json")"
 
   - id: stuck
     depends_on: [open-pr, verdict]
@@ -179,7 +225,7 @@ nodes:
       required: [why]
 
   - id: result
-    depends_on: [verdict, open-pr, stuck]
+    depends_on: [verdict, open-pr, stuck, screenshots]
     trigger_rule: none_failed_min_one_success
     script: |
       const v = $verdict.output;

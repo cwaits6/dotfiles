@@ -20,14 +20,34 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAdvisory } from "../advisory.ts";
+import { updateComment } from "../pr-comment.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 mkdirSync(D, { recursive: true });
 const sh = (cmd: string, args: string[]) =>
   execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
 const json = (cmd: string, args: string[]) => JSON.parse(sh(cmd, args));
+const NAMES: Record<string, string> = { coderabbit: "CodeRabbit", cli: "CodeRabbit CLI", kody: "Kody" };
+const comment = (state: string, d: any) => {
+  if (!d.pr) return;
+  const open = (d.unresolved?.length ?? 0) + (d.unanswered?.length ?? 0);
+  const now = state === "ci-red" ? (d.conflict ? "fixing a conflict with main" : "fixing a failed check")
+    : state === "cli" ? "local CodeRabbit CLI is reviewing"
+    : state === "threads" ? `fixing ${open} review comment${open === 1 ? "" : "s"}`
+    : state === "done" ? "reviewed, next is the merge"
+    : d.reviewed === false && !d.pending?.length ? "waiting for review" : "waiting for checks";
+  updateComment(D, d.pr, {
+    now,
+    build: "✅",
+    checks: state === "ci-red" ? "❌" : d.pending?.length || d.reviewed === undefined ? "🔄" : "✅",
+    ...(d.reviewed === undefined ? {} : { review: open ? `🔄 ${open} open` : d.reviewed ? `✅ ${NAMES[d.by] ?? ""}`.trim() : "🔄" }),
+    device: "–",
+    merge: "–",
+  });
+};
 const declare = (state: string, detail: object = {}) => {
   writeFileSync(`${D}/host-state`, `${state}\n`);
+  comment(state, detail);
   console.log(JSON.stringify({ state, ...detail }));
   process.exit(0);
 };
