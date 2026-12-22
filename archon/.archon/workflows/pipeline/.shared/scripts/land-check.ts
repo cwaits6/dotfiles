@@ -13,6 +13,7 @@
 //   blocked  a step wrote deliver/blocked.md
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { macJobRan } from "../mac-job.ts";
 
 const D = `${process.env.ARTIFACTS_DIR}/deliver`;
 mkdirSync(D, { recursive: true });
@@ -32,18 +33,18 @@ const lines = (s: string) => s.split("\n").filter(Boolean);
 
 if (existsSync(`${D}/blocked.md`)) declare("blocked", { detail: readFileSync(`${D}/blocked.md`, "utf8").slice(0, 2000) });
 
-let pr: any, ticket: any, checks: any[], threads: any[];
+let repo = "", pr: any, ticket: any, checks: any[], threads: any[];
 try {
   ticket = JSON.parse(readFileSync(`${D}/ticket.json`, "utf8"));
   const { number } = JSON.parse(readFileSync(`${D}/pr.json`, "utf8"));
   pr = json("gh", ["pr", "view", String(number), "--json", "number,url,state,isDraft,headRefOid,headRefName,baseRefName,body,mergeable"]);
-  const repo = sh("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
+  repo = sh("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
   const [owner, name] = repo.split("/");
   threads = json("gh", [
     "api", "graphql", "-F", `owner=${owner}`, "-F", `repo=${name}`, "-F", `n=${pr.number}`, "-f",
     "query=query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}",
   ]).data.repository.pullRequest.reviewThreads.nodes;
-  const c = spawnSync("gh", ["pr", "checks", String(pr.number), "--json", "name,bucket"], { encoding: "utf8" });
+  const c = spawnSync("gh", ["pr", "checks", String(pr.number), "--json", "name,bucket,link"], { encoding: "utf8" });
   checks = c.stdout.trim() ? JSON.parse(c.stdout) : [];
   sh("git", ["fetch", "-q", "origin", pr.baseRefName]);
 } catch (e: any) {
@@ -70,7 +71,7 @@ if (pr.mergeable === "CONFLICTING" || shared.length || (myMigrations.length && n
 const blocking = checks.filter((c) => !ADVISORY.test(c.name));
 const red = blocking.filter((c) => !["pass", "skipping", "pending"].includes(c.bucket)).map((c) => c.name);
 const pending = blocking.filter((c) => c.bucket === "pending").map((c) => c.name);
-const advisoryRed = checks.filter((c) => ADVISORY.test(c.name) && ["fail", "cancel"].includes(c.bucket)).map((c) => c.name);
+const advisoryRed = checks.filter((c) => ADVISORY.test(c.name) && ["fail", "cancel"].includes(c.bucket) && macJobRan(repo, c.link ?? "")).map((c) => c.name);
 const open = threads.filter((t) => !t.isResolved).length;
 const top = lines(pr.body ?? "").slice(0, ticket.closing.length).map((l: string) => l.trim());
 const missing = ticket.closing.filter((l: string) => !top.includes(l));
