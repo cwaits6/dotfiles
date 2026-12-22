@@ -1,0 +1,182 @@
+name: host
+description: |
+  The third deliver stage: take the draft pull request through CI and review. While CI
+  runs, the run waits durably and holds no slot. On green it marks the pull request
+  ready for one review by the project's reviewer; another service reviews it only when that
+  one is rate limited. Checks in advisory_checks are neither waited for nor fixed. Every
+  thread anyone posts is fixed or answered with a reason, then resolved. Ends "reviewed"
+  (land starts on the same worktree) or "asked" (a finding or a failing check needs the
+  maintainer).
+
+  Started by build's "opened" end, in build's worktree (binding host-after-build).
+
+  NOT for: merging (land), or asking for a new review after a fix push.
+
+inputs:
+  decisions:
+    default: "[]"
+    description: Answers to this stage's questions, as JSON. Bindings fill it.
+
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [reviewed] }
+
+nodes:
+  # Each round: probe once, then at most one fix, then a durable 5-minute wait when
+  # there is nothing to do but wait. 60 rounds is a runaway backstop of about 5 hours.
+  # Every deliver stage is its own run with its own artifacts folder; the ticket's working
+  # files live in the worktree's git folder, which every stage of the ticket shares.
+  - id: store
+    bash: |
+      S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
+      [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
+      rm -f "$S/host-state" "$S/blocked.md"
+
+  - id: rounds
+    depends_on: [store]
+    loop_group:
+      max_iterations: 60
+      fresh_context: true
+      until_bash: 'grep -qxE "done|blocked" "$ARTIFACTS_DIR/deliver/host-state" 2>/dev/null'
+      nodes:
+        - id: probe
+          script: host-probe
+          runtime: bun
+          timeout: 180000
+          output_format:
+            type: object
+            properties:
+              state: { type: string, enum: [waiting, ci-red, cli, threads, done, blocked] }
+            required: [state]
+
+        - id: ci-fix
+          depends_on: [probe]
+          when: "$probe.output.state == 'ci-red'"
+          model: large
+          prompt: |
+            The pull request of this worktree's branch is red, or conflicts with main.
+            State: $probe.output
+
+            Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+            import, including untracked local ones such as AGENTS.local.md) first; they
+            are binding. The ticket is $ARTIFACTS_DIR/deliver/ticket.md.
+
+            - A conflict: rebase onto origin's default branch as the repo's rules say
+              (generated files are regenerated, not hand-merged), run the required checks,
+              and push with `git push --force-with-lease origin HEAD:refs/heads/<branch>`.
+            - A red check: read its log (`gh pr checks`, then `gh run view <run>
+              --log-failed`). Red this branch caused is your work: fix it, run the checks
+              the repo requires for what you touched, commit in the repo's convention with
+              its sign-off, and push with `git push origin HEAD:refs/heads/<branch>`.
+              Red the branch cannot have caused (an outage, a flaky runner) gets one
+              `gh run rerun --failed` per check per head; the same check red again on the
+              same head goes to $ARTIFACTS_DIR/deliver/blocked.md, with what you saw.
+            Confirm with `git ls-remote origin refs/heads/<branch>` that the remote head is
+            your head. Never merge or mark anything ready.
+
+        - id: cli-review
+          depends_on: [probe]
+          when: "$probe.output.state == 'cli'"
+          model: medium
+          prompt: |
+            It is the local CodeRabbit CLI's turn to review this branch. State: $probe.output
+
+            1. Run `coderabbit review --agent --base origin/<default branch>` in this
+               worktree. Never pass --use-credits.
+            2. Handle each finding on its merits: fix it, or write it with the reason it is
+               declined to $ARTIFACTS_DIR/deliver/declined.md. Read the repo's agent
+               instructions first; they are binding.
+            3. If you fixed anything: run the checks the repo requires for what you
+               touched, commit in the repo's convention with its sign-off, and push with
+               `git push origin HEAD:refs/heads/<branch>`.
+            4. Add each finding to the JSON array in $ARTIFACTS_DIR/deliver/findings.json,
+               keeping what is there: {"by": "cli", "finding": "<what was wrong and what it
+               did, one sentence under 20 words>", "blocks": true when it had to
+               be fixed before a merge, else false, "status": "fixed" or "declined",
+               "commit": "<the fix>", "note": "<what changed, or why not, under 15 words>"}.
+               The delivery comment on the pull request shows it, so write for a person
+               who has not read the code, and post no comment of your own.
+            5. Only then `touch $ARTIFACTS_DIR/deliver/cli-reviewed`.
+
+        - id: threads
+          depends_on: [probe]
+          when: "$probe.output.state == 'threads'"
+          model: medium
+          prompt: |
+            Close out the open review findings on this worktree's pull request.
+            State: $probe.output
+
+            Read the repo's agent instructions first; they are binding. The ticket is
+            $ARTIFACTS_DIR/deliver/ticket.md; its Decisions and Out of scope are final.
+
+            1. Each unresolved thread (`unresolved`), whoever posted it: read the whole
+               thread. Valid: fix it, push, then reply with one line naming the commit.
+               Not valid, or outside the ticket: reply with the concrete reason (the rule,
+               the code, or the ticket's Out of scope). Then resolve the thread with the
+               GraphQL `resolveReviewThread` mutation. Never resolve without a reply.
+            2. Each unanswered review (`unanswered`): read its body
+               (`gh api repos/{owner}/{repo}/pulls/<n>/reviews/<id>`). Apply each nitpick
+               that improves the change. Post one comment listing what was applied and what
+               was declined, with the reason. Then append the review id on its own line to
+               $ARTIFACTS_DIR/deliver/addressed-reviews.txt, after its fixes are pushed.
+            3. Before pushing, run the checks the repo requires for what you touched, and
+               commit in the repo's convention with its sign-off. Push with
+               `git push origin HEAD:refs/heads/<branch>`. Do not ask for a new review.
+            4. When a finding needs a decision only the maintainer can make, reply that it
+               is left for the maintainer, leave that thread open, and write the question
+               with your recommendation to $ARTIFACTS_DIR/deliver/blocked.md.
+
+        - id: pause
+          depends_on: [probe, ci-fix, cli-review, threads]
+          trigger_rule: none_failed_min_one_success
+          when: "$probe.output.state == 'waiting'"
+          wait:
+            duration_ms: 300000
+
+  - id: settled
+    depends_on: [rounds]
+    trigger_rule: all_done
+    bash: |
+      S=$(cat "$ARTIFACTS_DIR/deliver/host-state" 2>/dev/null || echo missing)
+      printf '{"state":"%s"}\n' "$S"
+    output_format:
+      type: object
+      properties:
+        state: { type: string }
+      required: [state]
+
+  - id: stuck
+    depends_on: [settled]
+    when: "$settled.output.state != 'done'"
+    model: small
+    asks: true
+    prompt: |
+      Host could not finish the pull request of this worktree's branch: its last state is
+      "$settled.output.state". Read $ARTIFACTS_DIR/deliver/blocked.md if it exists, and the
+      pull request (`gh pr view`, `gh pr checks`).
+
+      Leave one ask for the maintainer: what stops it, in two or three plain sentences,
+      with options and your recommendation. When blocked.md holds a question, ask that one.
+    output_format:
+      type: object
+      properties:
+        why: { type: string }
+      required: [why]
+
+  - id: result
+    depends_on: [settled, stuck]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const s = $settled.output;
+      const k = [$stuck.output][0] || {};
+      const done = s.state === "done";
+      console.log(JSON.stringify({
+        stage: done ? "reviewed" : "asked",
+        why: done ? "CI green, reviewed, every thread resolved." : (k.why || `Host stopped at ${s.state}.`),
+        asks: done ? [] : (k.asks || []),
+      }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [reviewed, asked] }
+        why: { type: string }
+      required: [stage, why]

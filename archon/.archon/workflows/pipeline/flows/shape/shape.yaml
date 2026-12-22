@@ -1,0 +1,421 @@
+name: shape
+description: |
+  Turn an idea, or a decision record from an /idea session, into one Linear
+  ticket that an agent can build with no other input and a person can read.
+  Research the repo and Linear, ask only the decisions nobody made yet, draft
+  the ticket in the project's template and writing rules, check it with a
+  fresh reviewer and a lint, then create it in Linear assigned to you.
+
+  Run on an item, one per idea: --item idea-<slug>. Answers to its questions
+  start it again with every decision so far (binding shape-after-answers).
+  mode "draft" writes the ticket to the run's artifacts and creates nothing.
+
+  NOT for: building the ticket, or moving it to Todo (always the maintainer).
+
+mutates_checkout: false
+
+inputs:
+  idea:
+    default: ""
+    description: >-
+      The idea as text, or the path of a decision record file. Pass the path, not the file's
+      content: every step reads the file again, so an edit made during the run reaches the
+      steps after it. Empty means the run's message.
+  mode:
+    default: file
+    description: "file: create the ticket in Linear. draft: write it to the artifacts only."
+  decisions:
+    default: "[]"
+    description: Every decision made on this idea so far, as JSON. Bindings fill it.
+  update_of:
+    default: ""
+    description: >-
+      A ticket id when the idea is a decision record that only adds decisions to that
+      ticket, such as answers from design or plan. The run skips research and questions;
+      the draft starts from the ticket as it is in Linear. Lint, review, filing and the
+      read-back run as always.
+  prior:
+    default: ""
+    description: The research file an earlier run on this idea wrote. Bindings fill it.
+
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [filed, updated, duplicate, drafted] }
+
+nodes:
+  - id: preflight
+    bash: |
+      if [ -z "$INPUTS_LINEAR_TEAM" ]; then
+        echo "linear_team is not set: add it to .archon/packs/pipeline.yaml or pass --input linear_team=<KEY>" >&2
+        exit 1
+      fi
+      bun "$PACK_DIR/.shared/scripts/linear.ts" team "$INPUTS_LINEAR_TEAM" >/dev/null
+
+  - id: research
+    depends_on: [preflight]
+    when: "$INPUTS.update_of == ''"
+    model: large
+    asks: true
+    prompt: |
+      You prepare one ticket for the Linear team "$INPUTS.linear_team". Do not edit code,
+      commit, or create anything in Linear.
+
+      THE IDEA. If this value is a path to an existing file, read the file. The maintainer may
+      edit it while the run goes on; the file as it is now is the truth. Text that starts
+      with "# Decision record" comes from a design session with the maintainer: its decisions
+      are made, and its open questions are the only questions left. The idea:
+      $INPUTS.idea
+      If that is empty, the idea is: $ARGUMENTS
+
+      DECISIONS ALREADY MADE on this idea (JSON; an answer here is final, never ask it again):
+      $INPUTS.decisions
+
+      EARLIER RESEARCH (a path, or empty). If it names a file, read it and update it with the
+      decisions above instead of starting again: $INPUTS.prior
+
+      1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md), the ticket rules in
+         $INPUTS.ticket_rules and the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that
+         does not exist).
+      2. Read Linear with the pack's read-only CLI. It prints JSON.
+         - `bun "$PACK_DIR/.shared/scripts/linear.ts" team $INPUTS.linear_team` for states,
+           labels and open projects.
+         - `bun "$PACK_DIR/.shared/scripts/linear.ts" search "<words>" --team $INPUTS.linear_team`
+           with two or three different phrasings, to find a ticket that already covers this
+           idea or one it relates to. `... get <ID>` reads one in full.
+      3. Read the code as it is on this checkout. Find every fact the ticket needs: the routes
+         and screens involved, the exact file paths, existing functions and components to
+         reuse, the current copy on screen, the tests that cover the area (unit, database,
+         end-to-end, and app tests, whatever the repo has), the docs pages that describe it,
+         and whether the change needs a database migration or touches a boundary the repo's
+         agent instructions protect, such as access control or data isolation.
+      4. Write $ARTIFACTS_DIR/shape/research.md (mkdir -p). Give it one heading per ticket
+         section in $INPUTS.ticket_rules, with the facts for that section, and these extra
+         headings: Labels (from the team's label list, as the ticket rules pick them),
+         Project (an open project the ticket advances, or none), Status (the team state a new
+         ticket goes to: when the review state "$INPUTS.review_state" is not empty, a ticket
+         that adds or changes a screen goes there; every other ticket goes to Backlog), Blocked by
+         and Related (ticket ids, with why), and Split (whether this is more than one ticket).
+
+      Then decide:
+      - duplicate_of: the id of an existing open or done ticket that already does this, and
+        needs no change, else "".
+      - update_of: the id of an open ticket that is not started (Backlog, Triage or Todo) and covers the same feature, but must change to fit this idea or
+        its decisions, else "". The run then rewrites that ticket instead of creating one.
+        The review state, when set, also counts as not started.
+        Never name a started, done or canceled ticket: a change to one is a new ticket that
+        relates to it.
+      - size: "small" when the change is one area, adds no new concept and needs no product
+        decision; otherwise "large".
+      - Leave an ask for each product decision the ticket needs that the idea, the decision
+        record and the decisions above do not make: behavior, scope, who may do what.
+        Give options and your recommendation. Never ask about copy: when the ticket changes a
+        screen, propose every string in research.md, and the draft puts each one in the Copy
+        section marked "Confirm in design review". The maintainer settles wording in the mockup. Do not ask what the code, the rules or Linear
+        answer. Do not ask about implementation or settle it: the plan step of delivery
+        decides how to build the ticket, against the code as it is then.
+      - When size is "large", the idea is not a decision record, and more than two product
+        decisions are open, leave one ask instead: whether to hold a design session first
+        (the /idea skill) or to answer the questions here.
+      - When Split says more than one ticket, leave an ask: one ticket, or which split.
+    output_format:
+      type: object
+      properties:
+        size: { type: string, enum: [small, large] }
+        duplicate_of: { type: string }
+        update_of: { type: string }
+        title_hint: { type: string }
+        why: { type: string }
+      required: [size, duplicate_of, update_of, title_hint, why]
+
+  # Answers that only add decisions to one ticket need no research: the ticket is the
+  # research. This writes the little the draft needs from Linear and goes straight to it.
+  - id: apply
+    depends_on: [preflight]
+    when: "$INPUTS.update_of != ''"
+    bash: |
+      set -euo pipefail
+      D="$ARTIFACTS_DIR/shape"; mkdir -p "$D"
+      L="$PACK_DIR/.shared/scripts/linear.ts"
+      bun "$L" get "$INPUTS_UPDATE_OF" > "$D/current.json"
+      bun "$L" team "$INPUTS_LINEAR_TEAM" > "$D/team.json"
+      {
+        echo "# Research: apply decisions to $INPUTS_UPDATE_OF"
+        echo
+        echo "This run only adds the decision record's decisions to $INPUTS_UPDATE_OF. Keep every"
+        echo "section, label, project, state and link that the decisions do not change."
+        echo "The ticket as it is in Linear: $D/current.json. The team's states and labels: $D/team.json."
+        echo "Read the code only for a fact a decision changes, such as a path in Agent notes."
+      } > "$D/research.md"
+      T=$(bun -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).title)' "$D/current.json")
+      bun -e 'console.log(JSON.stringify({size:"small",duplicate_of:"",update_of:process.argv[1],title_hint:process.argv[2],why:"decisions only"}))' "$INPUTS_UPDATE_OF" "$T"
+    output_format:
+      type: object
+      properties:
+        size: { type: string }
+        duplicate_of: { type: string }
+        update_of: { type: string }
+        title_hint: { type: string }
+        why: { type: string }
+      required: [size, duplicate_of, update_of, title_hint, why]
+
+  - id: gate
+    depends_on: [research, apply]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const r = [$research.output][0] || [$apply.output][0] || {};
+      const route = r.duplicate_of && !r.update_of ? "duplicate" : (r.asks?.length ? "ask" : "draft");
+      console.log(JSON.stringify({ route, update_of: r.update_of || "" }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        route: { type: string, enum: [duplicate, ask, draft] }
+        update_of: { type: string }
+      required: [route, update_of]
+
+  - id: rounds
+    depends_on: [gate]
+    when: "$gate.output.route == 'draft'"
+    loop_group:
+      max_iterations: 3
+      on_exhausted: complete
+      fresh_context: true
+      until_bash: 'grep -qx pass "$ARTIFACTS_DIR/shape/verdict" 2>/dev/null'
+      nodes:
+        - id: draft
+          model: large
+          prompt: |
+            Write one Linear ticket. Do not edit code, commit, or create anything in Linear.
+
+            Read first, and follow exactly: the ticket template and writing rules in
+            $INPUTS.ticket_rules, the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does
+            not exist), and the research in $ARTIFACTS_DIR/shape/research.md.
+            The idea, or the path of its decision record (read the file again now; it may have
+            changed since research, and where it differs from research.md, the file wins):
+            $INPUTS.idea
+            Decisions made (JSON; each goes into the ticket's Decisions section with its date):
+            $INPUTS.decisions
+            This run updates an existing ticket when this is an id, and creates one when it is
+            empty: $gate.output.update_of
+            When it is an id, read that ticket with
+            `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>` and write its whole new
+            description: keep what is still true, change what the idea and its decisions change,
+            and add the Decisions entries with their dates. Do not drop a fact silently; when one
+            no longer holds, the Decisions entry says what replaced it.
+
+            Findings from the previous review round (empty on the first round; when present,
+            this round's job is to resolve every one of them in the existing draft):
+            $LOOP_PREV.check.output
+            On the first round, when $INPUTS.prior names a research file and a ticket.md sits
+            in the same folder, copy that ticket.md and ticket.json into $ARTIFACTS_DIR/shape/
+            and revise them instead of starting over.
+
+            Write $ARTIFACTS_DIR/shape/ticket.md: the ticket body, without the title line, with
+            the sections in this order and only these: $INPUTS.sections. Omit an optional
+            section that has nothing in it.
+            - The ticket says exactly what must happen; the building agent decides how. State
+              every behavior, edge case, exact copy string, permission and data rule (what is
+              kept, for how long, who can read it) in the sections above Agent notes.
+            - Agent notes only point: the existing files and code to start from or reuse, a
+              limit the build must respect, what must be proven by a test (the behavior, not
+              the test list), and the docs pages. Do not design the build: no names for new
+              tables, columns, functions, triggers or components, no signatures, no statement
+              order, no test-by-test list. Name an implementation choice only when it is a
+              real limit, such as an installed app version that already uses it.
+            - When you update a ticket that has such detail, leave what is still true and add
+              no more of it. Change only the detail that your decisions make wrong.
+            - A person reads the sections above Agent notes. Keep them free of file paths and
+              code names where plain words do the job.
+            - Write each fact once. Put it in the one section the template gives it.
+            - Never put run coordination in it: no migration file names, no migration order,
+              no file ownership, no "wait for branch X".
+            - Use the vocabulary's words, one word for one meaning.
+
+            Write $ARTIFACTS_DIR/shape/ticket.json:
+            {"title": "...", "labels": ["<label>", ...], "project": "<name or null>",
+             "state": "<team state>", "priority": 0, "blocked_by": ["<ID>"], "related": ["<ID>"],
+             "update": "<the id being updated, or empty>", "remove_labels": ["<label>"]}
+            Labels, project and state must exist in the team (research.md lists them). When
+            updating, "labels" is the full new label set, "remove_labels" lists the ticket's
+            labels to drop, and "state" is empty unless the state must change.
+          output_format:
+            type: object
+            properties:
+              changed: { type: string }
+            required: [changed]
+
+        - id: lint
+          depends_on: [draft]
+          script: ticket-lint
+          runtime: bun
+          timeout: 60000
+          output_format:
+            type: object
+            properties:
+              ok: { type: boolean }
+              errors: { type: array, items: { type: string } }
+              warnings: { type: array, items: { type: string } }
+            required: [ok, errors, warnings]
+
+        - id: check
+          depends_on: [lint]
+          context: fresh
+          model: large
+          prompt: |
+            You review a drafted Linear ticket that another agent wrote. You did not write it.
+            Do not edit it, the code, or Linear.
+
+            Read: $ARTIFACTS_DIR/shape/ticket.md, $ARTIFACTS_DIR/shape/ticket.json, the research
+            in $ARTIFACTS_DIR/shape/research.md, the ticket rules in $INPUTS.ticket_rules, and
+            the product words in $INPUTS.vocabulary (skip a setting that is empty or a file that does not exist), and the
+            idea or the decision record at this path, read now: $INPUTS.idea
+            When ticket.json names a ticket to update, read it with
+            `bun "$PACK_DIR/.shared/scripts/linear.ts" get <id>`: a fact it holds that the draft
+            drops, with no Decisions entry saying why, is a finding.
+            The deterministic lint said: $lint.output
+
+            Judge:
+            1. Build: could an agent who can read the code build this change with no product
+               question? Every acceptance item is checkable by looking, and every behavior,
+               edge case, copy string, permission and data rule is stated. How to build it is
+               not the ticket's job: a missing table, column, function, trigger, statement
+               order or test list is never a finding.
+            2. Truth: spot-check at least five file paths, functions or routes the ticket names
+               against this checkout (`git grep`, `ls`). A wrong fact is a finding.
+            3. Reading: a person who knows the product, not the code, understands everything
+               above Agent notes.
+            4. Rules: the template's sections and order, the writing rules, the vocabulary, no
+               fact written twice, no run coordination, labels and state from the team.
+            5. Decisions: every decision in this list and in the decision record appears in the
+               ticket with its date, and nothing contradicts it: $INPUTS.decisions
+            6. Siblings: read the tickets the draft is blocked by, blocks or relates to (ticket.json
+               and research.md), and the other tickets of its project milestone (`... get <id>`
+               gives an existing ticket's milestone; `... scope --team $INPUTS.linear_team
+               --project "<project>" --milestone "<milestone>"` lists the rest). A rule, a word,
+               a count or a permission that disagrees with one of them, or a place where the two
+               meet and neither says what happens, is a finding. Name the other ticket. Its
+               fix is to match the other ticket, unless a decision says the other ticket is
+               wrong; when matching would break this ticket's own decision, it is a product
+               choice with no reasonable default. The draft states what this ticket builds
+               and the behavior the others can rely on. It never
+               says how another ticket builds its part: such a line is a finding, and its fix
+               is to delete it. Another ticket's own run brings it into line, and a sibling
+               that disagrees only with a decision dated in this run is not a finding: its
+               own update run applies the same decision.
+
+            Every lint error is a finding. Every lint warning is a finding unless the rules
+            allow it. The writing rules govern the text above Agent notes; in Agent notes,
+            sentence length and parentheses are not findings. A product choice left to the
+            builder is a finding; an implementation choice left to the builder is right. New
+            build design this draft adds to Agent notes is a minor finding: its fix is to
+            delete it. Style preferences beyond the rules are not findings.
+
+            The previous round's findings (empty on the first round):
+            $LOOP_PREV.check.output
+            First check that each of them is resolved; an unresolved one keeps its class.
+
+            Sort every finding into one of two classes:
+            - blocking: a wrong fact about behavior, or about code the ticket points to; a
+              behavior, edge case or access rule the ticket does not state; a lint error; a contradiction of a decision or of a
+              sibling ticket; a product choice with no reasonable default.
+            - minor: wording, a sentence over the limit, a fact written twice, a note that
+              could be more precise, and a product choice that has a reasonable default. For a
+              choice, name the default; the next step writes it into the ticket and, for a
+              ticket in the review state, the design prompt lists it as a choice to confirm.
+            mkdir -p $ARTIFACTS_DIR/shape, then write exactly `pass` or `fail` to
+            $ARTIFACTS_DIR/shape/verdict. Pass when no finding is blocking.
+          output_format:
+            type: object
+            properties:
+              verdict: { type: string, enum: [pass, fail] }
+              findings: { type: string }
+              minor: { type: string }
+            required: [verdict, findings, minor]
+
+  - id: polish
+    depends_on: [rounds]
+    when: "$rounds.output.verdict == 'pass'"
+    model: large
+    prompt: |
+      Fix these minor review findings in $ARTIFACTS_DIR/shape/ticket.md and ticket.json. Do
+      not edit code or Linear, and change nothing else in the ticket:
+      $rounds.output.minor
+
+      For a product choice the reviewer gave a default for, write the default into the
+      ticket as a decision dated today, ending with "Confirm in design review." when
+      ticket.json's state is "$INPUTS.review_state" and that is not empty.
+      Then run `bun "$PACK_DIR/.shared/scripts/ticket-lint.ts"` and fix every error it prints.
+      When there is nothing to fix, change nothing.
+    output_format:
+      type: object
+      properties:
+        changed: { type: string }
+      required: [changed]
+
+  - id: file
+    depends_on: [rounds, polish]
+    when: "$INPUTS.mode == 'file' && $rounds.output.verdict == 'pass'"
+    script: ticket-file
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        id: { type: string }
+        url: { type: string }
+      required: [id, url]
+
+  - id: verify
+    depends_on: [file]
+    script: ticket-verify
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        ok: { type: boolean }
+        problems: { type: array, items: { type: string } }
+      required: [ok, problems]
+
+  - id: result
+    depends_on: [research, apply, gate, rounds, polish, file, verify]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const fs = require("node:fs");
+      const dir = `${process.env.ARTIFACTS_DIR}/shape`;
+      const read = (f) => { try { return fs.readFileSync(`${dir}/${f}`, "utf8").trim(); } catch { return ""; } };
+      const r = [$research.output][0] || [$apply.output][0] || {};
+      const route = ($gate.output).route;
+      const mode = process.env.INPUTS_MODE || "file";
+      const filed = read("filed.json") ? JSON.parse(read("filed.json")) : null;
+      const passed = read("verdict") === "pass";
+      const live = read("verify.json") ? JSON.parse(read("verify.json")) : {};
+      const verify = read("verify.json") ? JSON.parse(read("verify.json")) : null;
+      const unverified = filed && (!verify || !verify.ok)
+        ? ` Linear does not match the draft: ${verify ? verify.problems.join("; ") : "the check did not run"}.`
+        : "";
+      let stage, why;
+      if (route === "duplicate") { stage = "duplicate"; why = `Already covered by ${r.duplicate_of}.`; }
+      else if (route === "ask") { stage = "asked"; why = `${r.asks.length} decision(s) needed before drafting.`; }
+      else if (unverified) { stage = "unverified"; why = `${filed.updated ? "Updated" : "Created"} ${filed.id}: ${filed.url}.${unverified}`; }
+      else if (filed && filed.updated) { stage = "updated"; why = `Updated ${filed.id}: ${filed.url}. The old description is in ${dir}/before.md.`; }
+      else if (filed) { stage = "filed"; why = `Created ${filed.id}: ${filed.url}.`; }
+      else if (passed && mode !== "file") { stage = "drafted"; why = `Draft passed review: ${dir}/ticket.md.`; }
+      else { stage = "not-ready"; why = `The draft did not pass review in 3 rounds. Read ${dir}/ticket.md and the last findings.`; }
+      console.log(JSON.stringify({
+        stage, why,
+        asks: route === "ask" ? r.asks : [],
+        research: `${dir}/research.md`,
+        ticket: filed ? filed.id : "",
+        project: live.project || "",
+        milestone: live.milestone || "",
+      }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [asked, duplicate, filed, updated, unverified, drafted, not-ready] }
+        why: { type: string }
+        research: { type: string }
+        ticket: { type: string }
+        project: { type: string }
+        milestone: { type: string }
+      required: [stage, why, research, ticket, project, milestone]

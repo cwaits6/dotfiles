@@ -1,0 +1,212 @@
+name: plan
+description: |
+  The first deliver stage: ground one Linear ticket in the code on main and write the
+  plan the build stage follows. The ticket is the whole work order. Ends "planned" (build
+  starts in the same worktree), "done" (main already does what the ticket asks),
+  "asked" (a product decision the ticket leaves open) or "recorded" (shape
+  is writing the answers into the ticket; intake starts plan again when it is updated).
+  A fresh reviewer sorts plan's questions first: a low-risk one (.shared/low-risk.md) is
+  settled with its recommended option and recorded the same way, marked "Decided by the
+  pipeline"; every other one goes to the maintainer.
+
+  Started by intake on the item deliver-<ticket>, on the branch feature/<ticket> cut from
+  main. By hand: --item deliver-<ticket> --branch feature/<ticket> --input ticket=<ID>.
+  mode "draft" stops after the plan and starts nothing.
+
+  NOT for: writing code, opening a pull request or changing the ticket.
+
+mutates_checkout: false
+
+inputs:
+  ticket:
+    default: ""
+    description: The Linear ticket id, such as T42-1.
+  mode:
+    default: file
+    description: "file: a finished plan starts build. draft: the plan is written to the artifacts only."
+  decisions:
+    default: "[]"
+    description: Answers to this stage's questions, as JSON. Bindings fill it.
+
+returns: { node: result, outcome: stage, asks: asks, summary: why, ends: [planned, done, drafted, recorded] }
+
+nodes:
+  # Every deliver stage is its own run with its own artifacts folder; the ticket's working
+  # files live in the worktree's git folder, which every stage of the ticket shares.
+  - id: store
+    bash: |
+      S="$(git rev-parse --absolute-git-dir)/deliver"; mkdir -p "$S" "$ARTIFACTS_DIR"
+      [ -L "$ARTIFACTS_DIR/deliver" ] || rm -rf "$ARTIFACTS_DIR/deliver"; ln -sfn "$S" "$ARTIFACTS_DIR/deliver"
+      # A new plan starts clean; answers come back through decisions.
+      find "$S" -mindepth 1 -delete
+
+  - id: ticket
+    depends_on: [store]
+    script: plan-ticket
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        labels: { type: array, items: { type: string } }
+        closing: { type: array, items: { type: string } }
+      required: [id, title, labels, closing]
+
+  # Answers go into the ticket first, never straight to the planner.
+  - id: record
+    depends_on: [ticket]
+    script: plan-record
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        recording: { type: boolean }
+        run: { type: string }
+      required: [recording, run]
+
+  - id: plan
+    depends_on: [record]
+    when: "$record.output.recording == 'false'"
+    model: large
+    asks: true
+    prompt: |
+      You plan the build of one ticket before anyone writes code. Do not edit code, commit,
+      or change Linear or GitHub.
+
+      The ticket: $ARTIFACTS_DIR/deliver/ticket.md (its full text; its Decisions are
+      final). Its labels and closing lines: $ARTIFACTS_DIR/deliver/ticket.json.
+
+      The ticket fixes what must happen: its Proposal, Decisions, Copy, Acceptance and
+      Constraints. You decide how, against the code as it is now. Treat build detail in its
+      Agent notes (names of new tables, functions or triggers, statement order, test lists)
+      as a suggestion: use it when it is still the best way, and say in plan.md where you
+      chose another. Never trade away a behavior, an access rule or a copy string for it.
+      A ticket reaches this stage only after its design review, so a line still marked
+      "Confirm in design review" is confirmed as written.
+
+      1. Read the repo's agent instructions (AGENTS.md, CLAUDE.md and every file they
+         import, including untracked local ones such as AGENTS.local.md) and every
+         document they name as rules for this kind of change. They are binding.
+      2. Ground the ticket in the code as it is now. `git fetch -q origin` and read
+         origin's default branch: this worktree was cut from it. Check that every file,
+         function, table, route and screen the ticket names exists and behaves as the
+         ticket says. Check whether main, or an open pull request (`gh pr list`), already
+         does part of it.
+      3. Write $ARTIFACTS_DIR/deliver/plan.md:
+         - the approach in a few sentences;
+         - each file to add or change, and what changes in it;
+         - for every Acceptance item: how it is met, and the test that proves it;
+         - the database change, if any, in the order the repo's rules require;
+         - the checks the repo's instructions require for this change, by name;
+         - the docs pages that change, from the repo's docs rules;
+         - the pull request title and template, from the repo's PR rules and the
+           ticket's Type label;
+         - each fact in the ticket that turned out wrong, and what is true instead.
+      4. Write $ARTIFACTS_DIR/deliver/plan.json:
+         {"files": [every repo path the plan adds or changes], "migration": true|false,
+          "phone": true|false (any file under the phone app), "pr_title": "..."}
+
+      Leave an ask only for a product decision the ticket leaves open and the code and
+      rules do not settle: what a person sees or may do, what is stored or shown to whom.
+      Give options and your recommendation. Do not ask about implementation; decide it
+      and write why in plan.md. Drift in the ticket (a renamed file, a moved function) is
+      not an ask; note it in plan.md.
+
+      Answer done true only when main already does everything the ticket asks; give the
+      evidence in why.
+    output_format:
+      type: object
+      properties:
+        done: { type: boolean }
+        why: { type: string }
+        pr_title: { type: string }
+      required: [done, why, pr_title]
+
+  - id: gate
+    depends_on: [plan]
+    script: |
+      const p = $plan.output;
+      const asks = p.asks || [];
+      const route = asks.length ? "ask" : (p.done ? "done" : "planned");
+      await Bun.write(`${process.env.ARTIFACTS_DIR}/deliver/asks.json`, JSON.stringify(asks, null, 2));
+      console.log(JSON.stringify({ route }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        route: { type: string, enum: [ask, done, planned] }
+      required: [route]
+
+  # The planner never rates its own question. A question nobody clears goes to the maintainer.
+  - id: rules
+    depends_on: [gate]
+    when: "$gate.output.route == 'ask'"
+    bash: cp "$PACK_DIR/.shared/low-risk.md" "$ARTIFACTS_DIR/deliver/low-risk.md"
+
+  - id: risk
+    depends_on: [rules]
+    model: large
+    context: fresh
+    prompt: |
+      Another agent planned a ticket and left questions for the maintainer. Decide, for each
+      one, whether it is low risk enough to settle with its recommended option and no
+      maintainer. Do not edit code, answer the questions or change anything but risk.json.
+
+      The rules, all binding: $ARTIFACTS_DIR/deliver/low-risk.md
+      The questions, in order: $ARTIFACTS_DIR/deliver/asks.json
+      The ticket: $ARTIFACTS_DIR/deliver/ticket.md
+      The plan: $ARTIFACTS_DIR/deliver/plan.md
+
+      Check each rule yourself against the ticket and the code; do not take the question's
+      own account of the options, costs or risks as fact. Try to find the rule that fails.
+      Judge each question alone, by its number in the list, starting at 1.
+
+      Write $ARTIFACTS_DIR/deliver/risk.json:
+      {"verdicts": [{"question": 1, "low_risk": true|false,
+        "settled_by": "the ticket section, repo rule or existing behavior that settles it, with its file; empty when not low risk",
+        "why": "the rule that fails, or why none does"}]}
+
+  - id: settle
+    depends_on: [gate, risk]
+    when: "$gate.output.route == 'ask'"
+    # Runs when risk failed (then every question is asked), not when gate was skipped.
+    trigger_rule: one_success
+    script: plan-settle
+    runtime: bun
+    timeout: 120000
+    output_format:
+      type: object
+      properties:
+        decided: { type: boolean }
+        run: { type: string }
+        asks: { type: array, items: { type: object } }
+        note: { type: string }
+      required: [decided, run, asks, note]
+
+  - id: result
+    depends_on: [ticket, record, plan, gate, settle]
+    trigger_rule: none_failed_min_one_success
+    script: |
+      const t = $ticket.output;
+      const route = ([$gate.output][0] || {}).route;
+      const rec = $record.output;
+      const p = [$plan.output][0] || {};
+      const d = [$settle.output][0] || { asks: [] };
+      let stage, why;
+      if (rec.recording) { stage = "recorded"; why = `Shape run ${rec.run} is writing the answers into ${t.id}; intake starts plan again when it is updated.`; }
+      else if (route === "ask" && d.decided) { stage = "recorded"; why = `Settled without the maintainer, low risk: ${d.note}. Shape run ${d.run} is writing it into ${t.id}; intake starts plan again when it is updated.`; }
+      else if (route === "ask") { stage = "asked"; why = `${d.asks.length} product decision(s) ${t.id} leaves open.`; }
+      else if (route === "done") { stage = "done"; why = `Main already does what ${t.id} asks: ${p.why}`; }
+      else if ((process.env.INPUTS_MODE || "file") !== "file") { stage = "drafted"; why = `Plan written: ${process.env.ARTIFACTS_DIR}/deliver/plan.md.`; }
+      else { stage = "planned"; why = `${t.id} planned: ${p.pr_title}.`; }
+      console.log(JSON.stringify({ stage, why, asks: stage === "asked" ? d.asks : [] }));
+    runtime: bun
+    output_format:
+      type: object
+      properties:
+        stage: { type: string, enum: [asked, done, drafted, planned, recorded] }
+        why: { type: string }
+      required: [stage, why]

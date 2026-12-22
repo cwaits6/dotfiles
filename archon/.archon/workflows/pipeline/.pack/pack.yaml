@@ -1,0 +1,239 @@
+# The pipeline pack: idea → Linear ticket (shape) and, later, ticket → merged PR
+# (deliver). A project sets its values in .archon/packs/pipeline.yaml.
+groups: [flows]
+
+inputs:
+  linear_team:
+    description: The Linear team key the project's tickets live in, such as ENG. Every flow needs it.
+    section: Linear
+    default: ""
+  ticket_rules:
+    description: The repo file that defines the ticket template and writing rules. Empty when the project has none.
+    section: Tickets
+    default: ""
+  vocabulary:
+    description: The repo file that defines the product's words. Empty when the project has none.
+    section: Tickets
+    default: ""
+  sections:
+    type: list
+    description: The ticket's sections, in order.
+    section: Tickets
+    default: Problem,Who,Proposal,Decisions,Copy,Acceptance,Out of scope,Constraints,References,Agent notes
+  required_sections:
+    type: list
+    description: Sections every ticket has.
+    section: Tickets
+    default: Problem,Who,Proposal,Acceptance
+  design_doc:
+    description: The repo file that defines the brand and design system, for the design prompt. Empty when the project has none.
+    section: Tickets
+    default: ""
+  review_state:
+    description: The team state for a ticket that changes a screen and needs a mockup before it is built. Shape files such tickets there with a design prompt. Empty files every ticket in Backlog and writes no design prompt.
+    section: Tickets
+    default: ""
+  migrations_dir:
+    description: The repo folder of database migrations, so the lint can tell an existing migration from a planned one. Empty tries migrations and db/migrations.
+    section: Tickets
+    default: ""
+  launch_labels:
+    type: list
+    description: Labels that start a build when a ticket is in Todo. The file and verify steps refuse them on a ticket shape writes.
+    section: Tickets
+    default: ""
+  max_prompt_words:
+    description: The longest merged design prompt the design flow writes as one file. Past it, the prompt is split into parts by screen group.
+    section: Design
+    default: "8000"
+  max_sentence_words:
+    description: The longest sentence the ticket lint accepts outside the Copy section.
+    section: Tickets
+    default: "25"
+  migration_slots:
+    description: How many open branches may add a database migration at once. They merge one at a time.
+    section: Deliver
+    default: "1"
+  device_check:
+    description: The repo's local device check command, run from the worktree root, that a phone change passes on its head before it merges. Empty when the repo has none.
+    section: Deliver
+    default: ""
+  device_paths:
+    type: list
+    description: Path prefixes of the phone app. A change under one needs the device check.
+    section: Deliver
+    default: ""
+  advisory_checks:
+    type: list
+    description: Words that name the pull request checks delivery never waits for, such as jobs on scarce machines. One that ran and failed still goes to the maintainer before the merge. Empty makes every check block.
+    section: Deliver
+    default: simulator,iOS
+  reviewer:
+    description: "The one service that reviews a pull request: coderabbit, coderabbit-cli or kody. Empty needs no review."
+    section: Deliver
+    default: coderabbit
+  reviewer_if_rate_limited:
+    type: list
+    description: Used only when the reviewer is rate limited and has not reviewed; the next one only when the one before it is out of reviews too. A pull request never needs more than one review.
+    section: Deliver
+    default: coderabbit-cli,kody
+
+bindings:
+  # Answers to shape's questions start shape again on the same idea, with every
+  # decision made so far and the research the asking run already did.
+  shape-after-answers:
+    workflow: shape
+    resource: shape
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: shape
+      settled: answered
+    inputs:
+      idea: { input: idea }
+      mode: { input: mode }
+      linear_team: { input: linear_team }
+      decisions: { item: answers }
+      prior: { result: /research }
+
+  # A ticket filed or rewritten by shape starts design on its milestone. design's first
+  # step decides in seconds, with no model, whether there is work yet, so one queue slot
+  # is enough: the last ticket of a milestone to settle is the one that merges.
+  design-after-shape:
+    workflow: design
+    resource: design
+    capacity: 1
+    overlap: queue
+    run_ended:
+      workflow: shape
+      outcome: [filed, updated]
+    inputs:
+      project: { result: /project }
+      milestone: { result: /milestone }
+      ticket: { result: /ticket }
+      linear_team: { input: linear_team }
+
+  # Answers to design's questions start design again on the same scope.
+  design-after-answers:
+    workflow: design
+    resource: design
+    capacity: 1
+    overlap: queue
+    asks_settled:
+      workflow: design
+      settled: answered
+    inputs:
+      project: { input: project }
+      milestone: { input: milestone }
+      ticket: { input: ticket }
+      mode: { input: mode }
+      linear_team: { input: linear_team }
+      decisions: { item: answers }
+
+  # The front of delivery. Every 5 minutes intake asks Linear for ready tickets and starts
+  # their builds; a pass with nothing to start ends in seconds with no model. Set mode to
+  # list to pause delivery: the timer then only reports what it would start.
+  intake-every-5-minutes:
+    workflow: intake
+    resource: intake
+    capacity: 1
+    overlap: skip
+    schedule:
+      interval_seconds: 300
+    inputs:
+      mode: start
+
+  # The deliver chain. Each stage starts the next in the same worktree and item, so a
+  # ticket keeps one branch and one store of working files from plan to merge. An
+  # answered question starts the stage that asked it again, in its own worktree.
+  build-after-plan:
+    workflow: build
+    resource: build
+    capacity: 2
+    overlap: queue
+    run_ended:
+      workflow: plan
+      outcome: planned
+      checkout: ended-run
+
+  host-after-build:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    run_ended:
+      workflow: build
+      outcome: opened
+      checkout: ended-run
+
+  land-after-host:
+    workflow: land
+    resource: land
+    capacity: 1
+    overlap: queue
+    run_ended:
+      workflow: host
+      outcome: reviewed
+      checkout: ended-run
+
+  host-after-land:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    run_ended:
+      workflow: land
+      outcome: back
+      checkout: ended-run
+
+  # This run only writes the answers into the ticket, through shape. Intake starts the
+  # real plan again once the ticket is updated.
+  plan-after-answers:
+    workflow: plan
+    resource: plan
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: plan
+      settled: answered
+      checkout: asking-run
+    inputs:
+      ticket: { input: ticket }
+      mode: { input: mode }
+      decisions: { item: answers }
+
+  build-after-answers:
+    workflow: build
+    resource: build
+    capacity: 2
+    overlap: queue
+    asks_settled:
+      workflow: build
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }
+
+  host-after-answers:
+    workflow: host
+    resource: host
+    capacity: 4
+    overlap: queue
+    asks_settled:
+      workflow: host
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }
+
+  land-after-answers:
+    workflow: land
+    resource: land
+    capacity: 1
+    overlap: queue
+    asks_settled:
+      workflow: land
+      settled: answered
+      checkout: asking-run
+    inputs:
+      decisions: { item: answers }

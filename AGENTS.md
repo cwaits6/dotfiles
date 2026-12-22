@@ -37,6 +37,7 @@ root README.
 | `ghostty` | Ghostty terminal configuration and keybindings |
 | `herdr` | Herdr configuration, navigation, setup, plugins, integrations, and updates |
 | `claude` | Claude Code configuration, agents, and skills |
+| `archon` | Archon workflows, the delivery pipeline, and their scripts |
 | `repo` | Shared repository instructions, general repository documentation, Stow rules, and repository-wide tooling |
 
 Before committing, review the staged diff and apply these rules in order:

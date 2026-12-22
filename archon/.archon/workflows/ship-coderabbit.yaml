@@ -1,0 +1,172 @@
+name: ship-coderabbit
+description: |
+  ship-build (our own implement, review, draft PR, CI, ready), then a CodeRabbit
+  loop: once the PR has been reviewed internally and marked ready, wait for CodeRabbit, address every thread
+  and nitpick (fix, or reply with the reason it is declined), resolve the
+  threads, and repeat until CodeRabbit has reviewed the head with nothing open
+  and CI is green.
+
+  Use when: a ticket should go all the way to a CodeRabbit-clean,
+  green, ready PR. NOT for: merging (always the maintainer).
+
+requires: [github]
+
+inputs:
+  target:
+    default: ""
+    description: >-
+      What to take through the pipeline. Empty means the run's trigger message.
+  hold_label:
+    default: "skip-review"
+    description: >-
+      Label put on the draft PR so the ready flip spends no CodeRabbit PR review
+      before local reviews. Only effective when the repo's .coderabbit.yaml
+      excludes it; if the label does not exist the hold is skipped.
+  pr_review:
+    default: "false"
+    description: >-
+      "true" requests one CodeRabbit PR review after the local reviews and
+      loops on it; "false" re-marks the PR ready after the local reviews so
+      CodeRabbit auto-reviews once, never waits for it, and loops on CI only.
+
+nodes:
+  - id: ship
+    include: ship-build
+    with:
+      target: "$INPUTS.target"
+      # Put on the draft PR at creation, so the ready flip does not spend a
+      # CodeRabbit PR review before the tail's local reviews; the tail lifts it.
+      # (A parallel polling node deadlocked the run: the engine runs a layer to
+      # completion before the next, and the poller waited for ship to end.)
+      pr_labels: "$INPUTS.hold_label"
+
+  - id: ship-ended
+    depends_on: [ship]
+    trigger_rule: all_done
+    bash: mkdir -p "$ARTIFACTS_DIR/coderabbit" && touch "$ARTIFACTS_DIR/coderabbit/ship-ended"
+
+  # The brief's closing lines are the maintainer's decision. ship-build writes
+  # them; this re-asserts them after ship, and again after the CodeRabbit loop.
+  - id: closing-lines
+    depends_on: [ship]
+    trigger_rule: all_done
+    bash: '"$HOME/.archon/scripts/closing-lines.sh"'
+
+  # A screenshot problem never stops the run: every node below runs on all_done,
+  # and the upload script exits 0 and says so on the PR when it fails.
+  # Nothing else captures screenshots; before this node the gate only found the
+  # ones a build happened to save, and most PRs had none.
+  - id: screenshots-capture
+    depends_on: [ship-ended]
+    trigger_rule: all_done
+    model: large
+    prompt: |
+      Capture screenshots of what this run's pull request changes on screen, for
+      reviewers. A later step chooses among them and publishes them; you only capture.
+
+      1. If `gh pr view --json number` finds no PR for this branch, stop.
+      2. Run `gh pr diff --name-only`. If no file under app/, components/, mobile/src/
+         or a stylesheet changed, stop: nothing to show.
+      3. Work out which screens the change shows: each changed page or component, and
+         the screen a person opens to see it. Read the PR body for what to look at.
+      4. Web, when app/ or components/ changed:
+         - Start this worktree's dev server on a free port (`npm run dev -- -p <port>`,
+           never assume 3000) against the shared local stack. Never stop, restart or
+           reset that stack. A page that needs an env var the worktree lacks (prayer
+           keys, store URLs) gets a throwaway value or the .env.example placeholder,
+           passed in the server's environment, never written to a file. If the screen
+           needs a switch turned on or a fixture row the seed lacks, use the e2e
+           spec's own fixture, and put every row and setting back as you found it.
+         - Sign in at /login as a seeded person whose role sees the change. Find the
+           email and password in supabase/seed.sql or the e2e helpers under e2e/.
+         - With Playwright (already a devDependency), capture each screen as an
+           "after" at 390 and 1280 wide, full page, light mode.
+         - For a screen that exists on origin/main, capture the "before" too: add a
+           detached worktree of `git merge-base HEAD origin/main` in a temp folder,
+           copy this worktree's node_modules into it with `cp -c -R` (an APFS clone;
+           a symlink breaks Turbopack), start it on a second free
+           port, and capture the same screens at the same widths. A new screen has
+           no before.
+         - Stop every server you started and remove the temp worktree.
+      5. Phone app, when mobile/src/ changed: run `npm run ios:check -- <groups>` in
+         mobile/ for the flow groups that show the change (mobile/README.md, "Which
+         flows run when"). It takes a lock shared with other runs; wait for it.
+         Copy the screenshots it writes for the changed screens. Use the default text
+         size and light mode only.
+      6. Save each image in $ARTIFACTS_DIR/screenshots/ (mkdir -p it), named
+         `before-<screen>-<width>.png` / `after-<screen>-<width>.png`, with the
+         screen in kebab case; for the phone, use `phone` as the width.
+      7. Show only seeded or fixture data. The shared stack also holds rows people
+         typed by hand, so pick pages and people from the seed. Never capture tokens,
+         invite or sign-in links, or a real address, phone or email.
+
+      If a step fails, keep what you have, say what failed in your final message, and
+      stop. Do not edit the PR or push commits.
+
+  - id: screenshots-gate
+    depends_on: [screenshots-capture]
+    trigger_rule: all_done
+    bash: |
+      if gh pr view --json number >/dev/null 2>&1 && [ -n "$(find "$ARTIFACTS_DIR/screenshots" -type f 2>/dev/null | head -1)" ]; then
+        echo '{"ready":"true"}'
+      else
+        echo '{"ready":"false"}'
+      fi
+    output_format:
+      type: object
+      properties:
+        ready: { type: string }
+      required: [ready]
+
+  - id: screenshots-pick
+    depends_on: [screenshots-gate]
+    when: "$screenshots-gate.output.ready == 'true'"
+    model: large
+    prompt: |
+      This run's pull request has screenshots in $ARTIFACTS_DIR/screenshots. Choose
+      the ones to show on the PR. Everything you choose is published to a public repo
+      and stays in its history, so an image that is not clearly safe is left out.
+
+      1. Read the PR with `gh pr view` and `gh pr diff --name-only`. If it changes no UI,
+         stop without writing anything.
+      2. Choose the screens that best show the change: at most 12 images, normally 2
+         screens with before and after at 390 and 1280 wide. Skip near-duplicates.
+      3. Open every image you might choose with the Read tool. Leave an image out if it
+         shows anything other than test data. The shared local stack also holds rows
+         people typed by hand, so an image passes only if each person's name and each
+         piece of written content appears in the repo's seed data or fixtures
+         (`git grep`), or in a fixture this run created. Also leave out images showing
+         tokens, secrets, invite or sign-in links, or a real address, phone or email.
+         Nothing is published without being opened and passing this check.
+      4. Write $ARTIFACTS_DIR/pr-screenshots/manifest.json (mkdir -p the directory):
+         {"notes": "...", "shots": [{"screen": "Profile", "width": 390, "before": "before-profile-390.png", "after": "after-profile-390.png"}]}
+         Paths are relative to $ARTIFACTS_DIR/screenshots. `before` is null for a new
+         screen. Put caveats a reviewer needs in `notes`, and say what was left out and
+         why. Do not edit the PR, and do not upload anything: the next step does that.
+
+      If nothing passes, write no manifest and say why in your final message.
+
+  - id: screenshots-publish
+    depends_on: [screenshots-pick]
+    trigger_rule: all_done
+    script: publish-pr-screenshots
+    runtime: uv
+    timeout: 300000
+    with:
+      artifacts: "$ARTIFACTS_DIR"
+
+  # Shares this run's worktree and artifact store; skips itself when ship-build
+  # stopped without a ready PR.
+  - id: coderabbit
+    include: coderabbit-review-loop
+    with:
+      hold_label: "$INPUTS.hold_label"
+      pr_review: "$INPUTS.pr_review"
+    depends_on: [ship, ship-ended, screenshots-publish, closing-lines]
+    trigger_rule: all_done
+
+  - id: closing-lines-final
+    depends_on: [coderabbit]
+    trigger_rule: all_done
+    bash: '"$HOME/.archon/scripts/closing-lines.sh"'
+
