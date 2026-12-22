@@ -7,6 +7,7 @@
 // ticket, or the pull requests it waited for closed. It starts again in its worktree. A
 // ticket labelled migration also waits while the migration slots are full.
 import { execFileSync } from "node:child_process";
+import { isDocsPage } from "../docs-page.ts";
 import { getIssue, listIssues } from "../linear.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/intake`;
@@ -88,7 +89,7 @@ const again = async (id: string, last: any): Promise<{ go: boolean; why: string 
     const wt = worktree(`feature/${id.toLowerCase()}`);
     if (!wt) return { go: false, why: "waiting, and its worktree is gone" };
     const file = `${sh("git", ["rev-parse", "--absolute-git-dir"], wt)}/deliver/waiting.json`;
-    const open = ((await Bun.file(file).json()) as any[]).filter((w) => prs.some((p: any) => p.number === w.number));
+    const open = ((await Bun.file(file).json()) as any[]).filter((w) => prs.some((p: any) => p.number === w.number) && (w.files ?? []).some((f: string) => !isDocsPage(f)));
     return open.length ? { go: false, why: `waiting for ${open.map((w) => `#${w.number}`).join(", ")}` } : { go: true, why: "" };
   }
   return { go: false, why: `already started (${last.outcome ?? last.status}, run ${last.id})` };

@@ -3,7 +3,7 @@ description: |
   The first deliver stage: ground one Linear ticket in the code on main and write the
   plan the build stage follows. The ticket is the whole work order. Ends "planned" (build
   starts in the same worktree), "done" (main already does what the ticket asks),
-  "waiting" (an open pull request changes the same files; intake starts plan again when
+  "waiting" (an open pull request changes the same files, docs pages aside; intake starts plan again when
   it merges) "asked" (a product decision the ticket leaves open) or "recorded" (shape
   is writing the answers into the ticket; intake starts plan again when it is updated).
 

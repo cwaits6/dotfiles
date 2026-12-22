@@ -1,12 +1,13 @@
 // Find the open pull requests that change a file the plan changes. Building beside them
 // means a conflict later, so plan waits for them to merge. The release PR and dependency
 // update PRs are left out: they can stay open for days, and a rebase settles a clash with
-// them.
+// them. Docs pages are left out for the same reason.
 import { execFileSync } from "node:child_process";
+import { isDocsPage } from "../docs-page.ts";
 
 const dir = `${process.env.ARTIFACTS_DIR}/deliver`;
 const plan = await Bun.file(`${dir}/plan.json`).json().catch(() => ({ files: [] }));
-const files = new Set<string>((plan.files ?? []).map((f: string) => f.replace(/^\.\//, "")));
+const files = new Set<string>((plan.files ?? []).map((f: string) => f.replace(/^\.\//, "")).filter((f: string) => !isDocsPage(f)));
 const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
 const prs = JSON.parse(
   execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName,files"], {
