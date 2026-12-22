@@ -172,6 +172,8 @@ bindings:
       outcome: back
       checkout: ended-run
 
+  # This run only writes the answers into the ticket, through shape. Intake starts the
+  # real plan again once the ticket is updated.
   plan-after-answers:
     workflow: plan
     resource: plan

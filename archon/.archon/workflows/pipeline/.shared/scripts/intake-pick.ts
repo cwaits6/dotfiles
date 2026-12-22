@@ -2,8 +2,10 @@
 // each. No model: a pass with nothing to start ends in seconds, so the binding can run it
 // every few minutes. A ticket is ready when it is in Todo with a launch label, every
 // ticket that blocks it is done, and no deliver run was ever started on it (a failed run
-// waits for the maintainer in `workflow runs --open`, never a retry). A ticket labelled
-// migration also waits while the migration slots are full.
+// waits for the maintainer in `workflow runs --open`, never a retry). The exception is a
+// plan that stopped for something that has now happened: shape wrote its answers into the
+// ticket, or the pull requests it waited for closed. It starts again in its worktree. A
+// ticket labelled migration also waits while the migration slots are full.
 import { execFileSync } from "node:child_process";
 import { getIssue, listIssues } from "../linear.ts";
 
@@ -70,6 +72,28 @@ for (const key of openDeliver) {
 }
 let migrationsOpen = inFlight.size;
 
+// Why the last run on a ticket should start again, or why not yet.
+const latest = (runs: any[]) => [...runs].sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).at(-1);
+const worktree = (branch: string) =>
+  sh("git", ["worktree", "list", "--porcelain"], home).split("\n\n")
+    .find((w) => w.split("\n").includes(`branch refs/heads/${branch}`))?.match(/^worktree (.+)$/m)?.[1] ?? "";
+const again = async (id: string, last: any): Promise<{ go: boolean; why: string }> => {
+  if (last.workflow !== build || last.status !== "completed") return { go: false, why: `already started (${last.status} run ${last.id})` };
+  if (last.outcome === "recorded") {
+    const shape = latest((history(`update-${id.toLowerCase()}`) ?? []).filter((r: any) => r.workflow === "shape" && r.startedAt >= last.startedAt));
+    if (shape?.status === "completed" && shape.outcome === "updated") return { go: true, why: "" };
+    return { go: false, why: `its answers are not in the ticket yet (shape ${shape ? `${shape.outcome ?? shape.status}, run ${shape.id}` : "not started"})` };
+  }
+  if (last.outcome === "waiting") {
+    const wt = worktree(`feature/${id.toLowerCase()}`);
+    if (!wt) return { go: false, why: "waiting, and its worktree is gone" };
+    const file = `${sh("git", ["rev-parse", "--absolute-git-dir"], wt)}/deliver/waiting.json`;
+    const open = ((await Bun.file(file).json()) as any[]).filter((w) => prs.some((p: any) => p.number === w.number));
+    return open.length ? { go: false, why: `waiting for ${open.map((w) => `#${w.number}`).join(", ")}` } : { go: true, why: "" };
+  }
+  return { go: false, why: `already started (${last.outcome ?? last.status}, run ${last.id})` };
+};
+
 const seen = new Map<string, any>();
 for (const l of labels) for (const i of await listIssues({ team, state: todo, label: l, limit: 100 })) seen.set(i.id, i);
 const ready: string[] = [];
@@ -84,7 +108,12 @@ for (const i of [...seen.values()].sort((a, b) => Number(a.id.split("-")[1]) - N
   if (blockers.length) { skipped.push({ ticket: i.id, why: `blocked by ${blockers.map((b: any) => b.id).join(", ")}` }); continue; }
   const prior = history(item);
   if (prior === null) { skipped.push({ ticket: i.id, why: "could not read its runs; the next pass tries again" }); continue; }
-  if (prior.length) { skipped.push({ ticket: i.id, why: `already started (${prior[0].status} run ${prior[0].id})` }); continue; }
+  const last = latest(prior);
+  if (last) {
+    let a;
+    try { a = await again(i.id, last); } catch (e: any) { a = { go: false, why: `could not read why it stopped: ${String(e.message).slice(0, 200)}` }; }
+    if (!a.go) { skipped.push({ ticket: i.id, why: a.why }); continue; }
+  }
   const isMigration = i.labels.includes("migration");
   if (isMigration && migrationsOpen >= migrationSlots) {
     skipped.push({ ticket: i.id, why: `adds a migration while ${migrationsOpen} migration branch(es) are open (${migrationSlots} at a time)` });
@@ -96,10 +125,17 @@ for (const i of [...seen.values()].sort((a, b) => Number(a.id.split("-")[1]) - N
   if (isMigration) migrationsOpen += 1;
   if (mode !== "start") continue;
 
+  // Nothing is committed before build, so a second plan can take main's new commits.
+  const branch = `feature/${i.id.toLowerCase()}`;
+  if (last) {
+    const wt = worktree(branch);
+    sh("git", ["fetch", "-q", "origin", "main"], wt);
+    sh("git", ["merge", "-q", "--ff-only", "origin/main"], wt);
+  }
   // plan reads the ticket itself; the ticket is the whole brief.
   const out = sh("archon", [
     "workflow", "run", "--workflow", build, "--project", project.key, "--item", item,
-    "--branch", `feature/${i.id.toLowerCase()}`, "--from", "main", "--input", `ticket=${i.id}`, "--no-follow", "--json",
+    ...(last ? ["--adopt", last.id] : ["--branch", branch, "--from", "main"]), "--input", `ticket=${i.id}`, "--no-follow", "--json",
   ], home);
   started.push({ ticket: i.id, run: out.match(/"runId":\s*"([^"]+)"/)?.[1] ?? "" });
 }
