@@ -39,6 +39,7 @@ root README.
 | `ghostty` | Ghostty terminal configuration and keybindings |
 | `herdr` | Herdr configuration, navigation, setup, plugins, integrations, and updates |
 | `claude` | Claude Code configuration, agents, and skills |
+| `skills` | Self-maintained skills shared between coding agents and their installation |
 | `repo` | Shared repository instructions, general repository documentation, Stow rules, and repository-wide tooling |
 
 Before committing, review the staged diff and apply these rules in order:
@@ -68,3 +69,15 @@ scope choices using these rules without asking for confirmation.
   internal infrastructure details to this public repository.
 - Check `bash -n install.sh` and ShellCheck when available, in addition to the
   shell checks above. Do not source interactive configuration for validation.
+
+## Shared skills
+
+- Add a skill to `skills/` only with explicit approval to publish that skill.
+  Self-maintenance or generic examples do not establish permission to publish.
+  Leave work-specific skills, review history, and downloaded plugin skills outside
+  this public repository. Do not import local skills automatically.
+- `install.sh` links these skills only for existing, enabled agent configuration
+  directories. Never create a configuration directory for an absent agent.
+- Machine exclusions live outside the checkout at
+  `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/exclude`; preserve them on updates.
+- Run `python3 -m unittest discover -s tests` for installer or skill-link changes.
