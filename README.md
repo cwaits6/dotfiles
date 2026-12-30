@@ -2,109 +2,204 @@
 
 ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)
 ![Linux](https://img.shields.io/badge/platform-Ubuntu%20%7C%20Debian-orange?logo=ubuntu)
-![Neovim](https://img.shields.io/badge/Neovim-0.11+-green?logo=neovim)
 ![Managed with Stow](https://img.shields.io/badge/managed_with-GNU_Stow-blue)
 
-My dotfiles I utilize as a Platform Engineer
+Personal configuration for Zsh, Neovim, Ghostty, Claude Code, and Herdr.
+[GNU Stow](https://www.gnu.org/software/stow/) manages configuration links.
+Self-maintained skills can be linked into Codex, OpenCode, Claude Code, and
+additional agent directories without copying their contents.
 
-Managed with [GNU Stow](https://www.gnu.org/software/stow/).
+**Normal setup applies configuration only.** It does not install packages, update
+Git repositories, download shell dependencies, or change the login shell.
+Python 3.9+ and GNU Stow must already be available through an approved source.
+No Python packages are required.
 
-## Contents
-
-- **nvim** — Neovim config built on LazyVim
-- **ghostty** — Ghostty terminal config
-- **claude** — Claude Code custom agents and skills
-- **zsh** — zsh with oh-my-zsh and Powerlevel10k
-- **herdr** — Herdr terminal multiplexer config
-- **skills** — Self-maintained skills shared by Codex, OpenCode, and Claude Code
-
-## Prerequisites
-
-- [GNU Stow](https://www.gnu.org/software/stow/) — `brew install stow`
-- [Neovim](https://neovim.io/) v0.11+ — `brew install neovim`
-- [Ghostty](https://ghostty.org/) — terminal emulator
-- [oh-my-zsh](https://ohmyz.sh/) — `sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"`
-- [Powerlevel10k](https://github.com/romkatv/powerlevel10k) — `brew install powerlevel10k`
-- [Claude Code](https://claude.ai/code) — `curl -fsSL https://claude.ai/install.sh | bash` or `brew install --cask claude-code`
-- [Herdr](https://herdr.dev) — terminal agent multiplexer — `brew install herdr`
-
-## Quick Start
+## First setup
 
 ```sh
-git clone https://github.com/cwaits6/dotfiles ~/.dotfiles
-~/.dotfiles/install.sh --configure
-~/.dotfiles/install.sh
-exec zsh
+git clone https://github.com/cwaits6/dotfiles ~/repos/dotfiles
+cd ~/repos/dotfiles
+./install.sh --configure
+./install.sh --dry-run
+./install.sh
 ```
 
-`install.sh` is safe to re-run. It:
+The wizard asks for work or personal defaults, configuration packages, a Brewfile,
+excluded tools, and permission for external shell/plugin downloads. It saves data
+only; it does not install software. Work defaults select Zsh configuration,
+disable downloads, exclude Claude, and select a local Brewfile. Personal defaults
+select this repository's Brewfile explicitly, but installation still requires a
+separate option. Switching from personal to work resets these defaults.
 
-- **macOS:** installs enabled tools from the `Brewfile`, then stows enabled configurations for `zsh nvim ghostty herdr`. Claude configuration is stowed only when its configuration directory already exists, using `--no-folding`.
-- **Ubuntu/Debian:** installs enabled packages from `zsh stow git curl zoxide` with apt and a current `fzf`, then stows `zsh` unless excluded.
-- **Both:** installs enabled shell dependencies, backs up existing shell files it would replace (`*.bak.<timestamp>`), sets zsh as the default shell unless excluded, and synchronizes shared skills.
+Normal updates apply the checked-out files with `./install.sh` or `dots` in a
+configured shell. `dots --dry-run` previews without pulling Git changes or
+reloading the shell. Failed setup returns a nonzero status and does not reload
+Zsh. Pull repository changes explicitly when wanted.
 
-Steps that fail (for example, a tool blocked on a work machine) are skipped and listed at the end.
+## Private, version-controlled machine files
 
-After the first install, run `dots` to pull the latest changes, re-run `install.sh` and reload zsh.
-
-## Machine-specific exclusions
-
-`./install.sh --configure` lists the managed tools and saves your exclusions to
-`${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/exclude`. It does not install anything.
-The file stays outside this Git checkout, so work and home can have different
-choices. Updates reuse it without prompting. Set `DOTFILES_EXCLUDE_FILE` to use
-another location.
-
-You can also edit the file directly, with one tool per line:
+Local data lives in `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles`:
 
 ```text
-# Work machine
-claude
-archon
+~/.config/dotfiles/
+  settings.json       # selected profile and sources
+  exclude             # excluded tool names, one per line
+  Brewfile            # optional complete approved package list
+  skills/             # private or personal self-maintained skills
+    my-skill/
+      SKILL.md
+      references/
 ```
 
-Use the names shown by the wizard. For example, `nvim` controls the Homebrew
-`neovim` package and its configuration, and `claude` controls Claude installation,
-configuration, and skill links. Exclusions skip direct installation and
-configuration; they do not uninstall existing software or prevent another package
-from requiring it as a dependency. Homebrew taps remain declared in the Brewfile.
-Without a saved file, Claude is excluded when its configuration directory is
-absent. The wizard lets you change that default. Direct `brew bundle` and manual
-`stow` commands do not apply these exclusions.
+This directory is outside the public checkout. You can initialize it as a local
+Git repository or clone a private repository there before running the wizard:
 
-## Shared skills
+```sh
+git -C ~/.config/dotfiles init
+git -C ~/.config/dotfiles status
+# Review, commit, and push changes to your chosen private remote.
+```
 
-Add a portable skill under `skills/<name>/SKILL.md` only when you explicitly
-choose to publish it, with supporting files beside it. This installer does not
-import existing local skills. Downloaded plugins stay managed by their original
-tools. Work-specific skills and review records stay outside this public repository,
-even when their examples or identifiers could be generalized.
+For another checkout location, keep `DOTFILES_LOCAL_DIR` exported in your local
+environment, or symlink `~/.config/dotfiles` to that checkout. The installer never copies these files into the public repository,
+creates remotes, or commits or pushes them. Git history in each source repository
+records changes; skill links expose edits immediately without another copy.
 
-The installer links each shared skill into existing, non-excluded agent
-configuration directories:
+A minimal work `settings.json` is:
 
-| Agent | Configuration directory |
+```json
+{
+  "profile": "work",
+  "packages": ["zsh"],
+  "brewfile": "Brewfile",
+  "apt_packages": [],
+  "allow_downloads": false,
+  "skill_sources": [],
+  "skill_targets": {}
+}
+```
+
+Edit it directly or rerun `--configure`. Reapply configuration after changing
+settings so shell policy matches the saved choices. Unknown keys and invalid
+values fail rather than silently enabling defaults.
+
+## Approved packages and explicit installation
+
+A local Brewfile **replaces** the personal list. It is not merged with it.
+Select only company-approved formulae, casks, and taps on work machines.
+
+Brewfile selection, from highest precedence:
+
+1. `--brewfile /path/to/Brewfile`
+2. `HOMEBREW_BUNDLE_FILE`
+3. `settings.json`'s `brewfile`
+
+Relative paths are relative to the local machine directory. `~` expands normally.
+`@dotfiles/Brewfile` explicitly selects this public repository's personal list.
+`null` disables the saved manifest. A missing selected file stops installation;
+there is no fallback to the personal list.
+
+```sh
+./install.sh --dry-run --install-packages
+./install.sh --install-packages
+
+# Upgrades require a different, explicit request:
+./install.sh --dry-run --upgrade-packages
+./install.sh --upgrade-packages
+```
+
+Normal installs pass `--no-upgrade`. Homebrew auto-update and install cleanup are
+disabled for these invocations. Exclusions use Homebrew's native skip variables;
+`nvim` also excludes `neovim`, and `claude` also excludes Claude cask names.
+Exclusions do not remove declared taps or block transitive dependencies.
+An approved Brewfile is a selection mechanism, not a replacement for corporate
+package controls. Homebrew resolves dependencies and executes Brewfile Ruby.
+The preview prints the selected file as text without evaluating it; it does not
+calculate a resolved dependency graph.
+
+On Ubuntu/Debian, `--install-packages` uses only the explicit `apt_packages` list
+in local settings. No default apt list or GitHub fzf installer runs. Use the
+approved system updater for Linux upgrades.
+
+## Other downloads and shell changes
+
+External shell setup requires both `allow_downloads: true` and an explicit option:
+
+```sh
+./install.sh --dry-run --shell-setup
+./install.sh --shell-setup
+./install.sh --dry-run --set-shell
+./install.sh --set-shell
+```
+
+`--shell-setup` clones or fast-forwards Oh My Zsh, Powerlevel10k, and selected Zsh
+plugins. Ordinary setup never runs it. Oh My Zsh's automatic update checks are
+disabled in the managed shell configuration.
+
+When downloads are disabled, managed Zsh does not load Powerlevel10k or its
+instant-prompt cache, and managed Neovim uses its built-in configuration instead
+of bootstrapping LazyVim. Enabling downloads opts into the editor's plugin
+bootstrap and update behavior. The Claude editor integration also requires an
+installed Claude CLI and must not be excluded. Existing third-party tools outside
+this configuration retain their own update settings.
+
+Herdr's `hu` / `herdr-sync` helper also requires applied download permission and
+an enabled Herdr tool. With permission, it can install/upgrade Herdr and refresh
+plugins/integrations; `--no-upgrade` skips the Herdr upgrade, not plugin updates.
+The main installer does not run this helper.
+
+## Configuration safety
+
+Choose Stow packages in `settings.json`'s `packages`: `zsh`, `nvim`, `ghostty`,
+`herdr`, or `claude`. Excluded configurations are skipped. Claude configuration
+is linked only when its configured agent directory already exists.
+
+Existing top-level regular files receive uniquely named backups before Stow.
+If Stow fails, those originals are restored. Conflicting unrelated links and
+nested configuration files are left for you to resolve; they are not overwritten.
+Package installation cannot be rolled back by this installer. Required failures
+stop setup and return a nonzero status.
+
+`--dry-run` previews all requested package commands, the selected Brewfile,
+external downloads, configuration backups/links, login-shell changes, and skill
+links without executing commands or writing files. Combine it with the same
+options you intend to apply. No installation options means configuration only.
+
+## Skills across coding tools
+
+Only explicitly approved public skills belong in this repository's `skills/`.
+Work skills remain in the private directory's `skills/` or another explicitly
+selected source. Downloaded plugin skills remain managed by their original tools.
+No existing local skills are imported automatically. Create new skills in the
+private directory's `skills/` regardless of which coding tool helps write them.
+Start a new agent session or use its reload command to discover newly linked skills.
+
+All skill sources are linked directly; none is copied. Add additional versioned
+sources using `skill_sources`, with paths relative to the local directory or
+absolute paths. Missing explicit sources and duplicate skill names stop setup.
+
+By default, setup uses existing agent directories only:
+
+| Agent | Configuration root |
 | --- | --- |
 | Codex | `${CODEX_HOME:-$HOME/.codex}` |
 | OpenCode | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` |
 | Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` |
 
-Absent agent directories are never created. Individual links preserve unrelated
-local skills. Existing files, unrelated links, and symlinked `skills` directories
-are left unchanged and reported. Resolve a name conflict manually after comparing
-its contents with the shared skill.
-
-Preview or refresh links without installing software:
+Absent or excluded agent directories are never created. `skill_targets` can add
+or override destinations, for example `{"another-agent": "~/.another/skills"}`;
+the parent directory must already exist.
 
 ```sh
-./install.sh --dry-run
+./install.sh --skills-only --dry-run
 ./install.sh --skills-only
 ```
 
-Links use `${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/skills` as a stable pointer
-to this checkout. Re-running the script after moving the checkout repairs that
-pointer. Excluding an agent or removing a shared skill removes only links managed
-by this installer; local and plugin skills are preserved.
+Existing local skills and unrelated links are preserved and reported as conflicts.
+Compare them manually before migrating. Ownership records under
+`${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles` let setup repair links after a
+source checkout moves and remove only its own unchanged links when a source skill
+is removed or an agent is excluded. Review history stays outside skill packages.
 
 ## Validation
 
@@ -112,34 +207,9 @@ by this installer; local and plugin skills are preserved.
 bash -n install.sh
 zsh -n zsh/.zshrc
 zsh -n zsh/.zprofile
+zsh -n herdr/.local/bin/herdr-sync
 python3 -m unittest discover -s tests
 ```
 
-## Manual stow
-
-```sh
-cd ~/.dotfiles
-stow nvim ghostty zsh
-stow --no-folding herdr
-# Only on machines where Claude Code is wanted:
-stow --no-folding claude
-```
-
-## Herdr
-
-After stowing `herdr` and `zsh`, run `herdr-sync` (alias `hu` in new shells)
-for first-time setup or updates. Requires Git, Python 3, and Herdr or Homebrew.
-It upgrades Herdr through Homebrew or mise, installs missing Auto Title and
-Plugin Manager plugins, updates GitHub-managed plugins, and refreshes Codex and
-OpenCode integrations when their CLIs are installed. New Auto Title installs
-follow stable releases; existing plugin refs and disabled states are preserved.
-
-Use `hu --no-upgrade` to refresh plugins/integrations only. Direct installs use
-Herdr’s native updater when no sessions are running; Nix installs need
-their own configuration updated. The command reloads running sessions and restarts
-current Auto Title instances without stopping Herdr servers. Restart agent apps
-to load changed integrations; an Auto Title upgrade from before 0.8.0 needs one
-manual server restart after active work finishes.
-
-Plugin Manager opens with **Hyper+Space**, then **Shift+P**. Keep `--no-folding`
-when stowing Herdr so session data and installed plugins stay local to each Mac.
+Tests intercept subprocess calls in Python and prohibit process creation. They
+never execute package managers, shell downloads, or temporary executable stubs.

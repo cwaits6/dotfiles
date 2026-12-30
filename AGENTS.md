@@ -60,15 +60,21 @@ scope choices using these rules without asking for confirmation.
 
 ## Installation
 
-- Keep `install.sh`, `Brewfile`, and README setup steps in sync when dependencies
-  or Stow packages change. Stow packages mirror `$HOME`.
-- Keep shell scripts compatible with macOS Bash 3.2. Use `clone()` and
-  `stow --restow` so installation is safe to repeat.
-- Wrap optional installer steps in `try` and report failures at the end.
-- Keep private configuration in `~/.zshrc.private`. Do not commit credentials or
-  internal infrastructure details to this public repository.
-- Check `bash -n install.sh` and ShellCheck when available, in addition to the
-  shell checks above. Do not source interactive configuration for validation.
+- `install.sh` launches the standard-library Python installer in `scripts/setup.py`.
+  Keep the wrapper compatible with macOS Bash 3.2; support Python 3.9+.
+- Default setup is configuration only. Packages, upgrades, shell downloads, Git
+  updates, and login-shell changes must not happen implicitly.
+- Local settings, approved package manifests, and private skills live outside the
+  public checkout under `DOTFILES_LOCAL_DIR` (default `~/.config/dotfiles`).
+- Respect explicit manifest selection without merging or falling back to the
+  personal Brewfile. Keep README setup examples consistent with behavior.
+- Preview mode must not execute commands, download software, or write files.
+- Required failures return nonzero. Restore moved configuration files after Stow
+  failure, and preserve unrelated user files and links.
+- Never execute package managers or executable command stubs during tests on work
+  devices. Intercept subprocess calls in memory and prohibit process creation.
+- Keep private configuration in local files; never commit credentials, internal
+  infrastructure details, private skills, or review records to this public repo.
 
 ## Shared skills
 
@@ -78,6 +84,6 @@ scope choices using these rules without asking for confirmation.
   this public repository. Do not import local skills automatically.
 - `install.sh` links these skills only for existing, enabled agent configuration
   directories. Never create a configuration directory for an absent agent.
-- Machine exclusions live outside the checkout at
-  `${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/exclude`; preserve them on updates.
+- Machine exclusions live in the private local directory's `exclude` file;
+  preserve explicitly empty choices and custom paths on updates.
 - Run `python3 -m unittest discover -s tests` for installer or skill-link changes.
