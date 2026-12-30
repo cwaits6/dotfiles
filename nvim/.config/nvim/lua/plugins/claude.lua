@@ -1,6 +1,7 @@
 return {
   {
     "coder/claudecode.nvim",
+    enabled = vim.fn.executable("claude") == 1 and not require("config.machine").excluded.claude,
     dependencies = { "folke/snacks.nvim" },
     config = true,
     keys = {

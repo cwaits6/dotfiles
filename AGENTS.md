@@ -1,5 +1,7 @@
 # Working preferences
 
+Public dotfiles for macOS and Ubuntu/Debian, managed with GNU Stow.
+
 ## Configuration
 
 - Maintain configuration manually. Integrate installer-added snippets into the
@@ -37,6 +39,7 @@ root README.
 | `ghostty` | Ghostty terminal configuration and keybindings |
 | `herdr` | Herdr configuration, navigation, setup, plugins, integrations, and updates |
 | `claude` | Claude Code configuration, agents, and skills |
+| `skills` | Self-maintained skills shared between coding agents and their installation |
 | `repo` | Shared repository instructions, general repository documentation, Stow rules, and repository-wide tooling |
 
 Before committing, review the staged diff and apply these rules in order:
@@ -54,3 +57,34 @@ Before committing, review the staged diff and apply these rules in order:
 
 Define a new scope here when adding a new configuration package. Resolve routine
 scope choices using these rules without asking for confirmation.
+
+## Installation
+
+- `install.sh` launches the standard-library Python installer in `scripts/setup.py`.
+  Keep the wrapper compatible with macOS Bash 3.2; support Python 3.9+.
+- Default setup is configuration only. Packages, upgrades, shell downloads, Git
+  updates, and login-shell changes must not happen implicitly.
+- Local settings, approved package manifests, and private skills live outside the
+  public checkout under `DOTFILES_LOCAL_DIR` (default `~/.config/dotfiles`).
+- Respect explicit manifest selection without merging or falling back to the
+  personal Brewfile. Keep README setup examples consistent with behavior.
+- Preview mode must not execute commands, download software, or write files.
+- Required failures return nonzero. Restore moved configuration files after Stow
+  failure, and preserve unrelated user files and links.
+- Never execute package managers or executable command stubs during tests on work
+  devices. Intercept subprocess calls in memory and prohibit process creation.
+- Keep private configuration in local files; never commit credentials, internal
+  infrastructure details, private skills, or review records to this public repo.
+
+## Shared skills
+
+- Add a skill to `skills/` only with explicit approval to publish that skill.
+  Self-maintenance or generic examples do not establish permission to publish.
+  Leave work-specific skills, review history, and downloaded plugin skills outside
+  this public repository. Do not import local skills automatically.
+- Link skills only when an enabled agent's binary is available and its configured
+  root already exists. Do not execute binaries to detect them or create roots for
+  absent agents. Support private executable/path overrides for custom harnesses.
+- Machine exclusions live in the private local directory's `exclude` file;
+  preserve explicitly empty choices and custom paths on updates.
+- Run `python3 -m unittest discover -s tests` for installer or skill-link changes.

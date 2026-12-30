@@ -12,6 +12,12 @@ case "${1:-}" in
   ''|--no-upgrade) ;;
   *) print -u2 "Unknown option: $1"; exit 1 ;;
 esac
+
+[[ -r "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/runtime.zsh" ]] && source "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/runtime.zsh"
+if [[ "${DOTFILES_ALLOW_DOWNLOADS:-0}" != 1 || " ${DOTFILES_EXCLUDED_TOOLS:-} " == *" herdr "* ]]; then
+  print -u2 'External downloads are disabled. Enable allow_downloads in local dotfiles settings and apply them first.'
+  exit 1
+fi
 (( $# <= 1 )) || { print -u2 'Expected at most one option.'; exit 1; }
 
 for tool in git python3; do

@@ -1,21 +1,27 @@
+# ----- local machine policy ----- #
+
+[[ -r "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/runtime.zsh" ]] && source "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/runtime.zsh"
+
 # --- p10k instant prompt --- #
 #
-if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+if [[ "${DOTFILES_ALLOW_DOWNLOADS:-0}" == 1 && " ${DOTFILES_EXCLUDED_TOOLS:-} " != *" powerlevel10k "* ]]; then
+  if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+    source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+  fi
+  [[ -r "$HOME/.p10k.zsh" ]] && source "$HOME/.p10k.zsh"
 fi
-
-# ------- p10k theme ------- #
-
-[[ -r "$HOME/.p10k.zsh" ]] && source "$HOME/.p10k.zsh"
 
 # -------- oh-my-zsh ------- #
 
 export ZSH="$HOME/.oh-my-zsh"
 if [[ -f "$ZSH/oh-my-zsh.sh" ]]; then
-  ZSH_THEME="powerlevel10k/powerlevel10k"
+  zstyle ':omz:update' mode disabled
+  ZSH_THEME=""
+  if [[ "${DOTFILES_ALLOW_DOWNLOADS:-0}" == 1 && " ${DOTFILES_EXCLUDED_TOOLS:-} " != *" powerlevel10k "* && -r "${ZSH_CUSTOM:-$ZSH/custom}/themes/powerlevel10k/powerlevel10k.zsh-theme" ]]; then
+    ZSH_THEME="powerlevel10k/powerlevel10k"
+  fi
   plugins=(
     aws
-    brew
     git
     helm
     history
@@ -24,9 +30,13 @@ if [[ -f "$ZSH/oh-my-zsh.sh" ]]; then
     terraform
     uv
     web-search
-    zsh-autosuggestions
-    zsh-syntax-highlighting
   )
+  for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
+    if [[ " ${DOTFILES_EXCLUDED_TOOLS:-} " != *" $plugin "* && -r "${ZSH_CUSTOM:-$ZSH/custom}/plugins/$plugin/$plugin.plugin.zsh" ]]; then
+      plugins+=("$plugin")
+    fi
+  done
+  command -v brew >/dev/null 2>&1 && plugins+=(brew)
   source "$ZSH/oh-my-zsh.sh"
 fi
 
@@ -77,13 +87,17 @@ alias stern='kubectl stern'
 
 # --------- neovim --------- #
 
-alias n='nvim'
-alias nv='nvim'
-alias vim='nvim'
+if command -v nvim >/dev/null 2>&1; then
+  alias n='nvim'
+  alias nv='nvim'
+  alias vim='nvim'
+fi
 
 # --------- claude --------- #
 
-alias cc='claude'
+if command -v claude >/dev/null 2>&1 && [[ " ${DOTFILES_EXCLUDED_TOOLS:-} " != *" claude "* ]]; then
+  alias cc='claude'
+fi
 
 # -------- zsh files ------- #
 
@@ -94,9 +108,23 @@ alias szp='source ~/.zprofile'
 
 # ---------- herdr --------- #
 
-if [[ -x "$HOME/.local/bin/herdr-sync" ]]; then
+if [[ -x "$HOME/.local/bin/herdr-sync" && " ${DOTFILES_EXCLUDED_TOOLS:-} " != *" herdr "* ]]; then
   alias hu='"$HOME/.local/bin/herdr-sync"'
 fi
+
+# ------- dotfiles ------- #
+
+# Apply checked-out configuration; Git updates and installs remain explicit.
+dots() {
+  local checkout="${DOTFILES_REPO:-$HOME/.dotfiles}" argument
+  "$checkout/install.sh" "$@" || return
+  for argument in "$@"; do
+    case "$argument" in
+      --dry-run|--configure|--skills-only) return ;;
+    esac
+  done
+  exec zsh
+}
 
 # ----------- fzf ---------- #
 
@@ -107,7 +135,13 @@ bindkey '\ef' fzf-history-widget
 alias e='exit'
 alias q='exit'
 alias c='clear'
-alias cpwd='pwd | pbcopy'
+
+# pbcopy on macOS; OSC 52 elsewhere, which reaches the local clipboard over SSH
+if command -v pbcopy >/dev/null 2>&1; then
+  alias cpwd='pwd | pbcopy'
+else
+  cpwd() { printf '\e]52;c;%s\a' "$(pwd | tr -d '\n' | base64 | tr -d '\n')"; }
+fi
 
 # -------------------------- #
 #          Functions
@@ -150,7 +184,8 @@ al() {
 # ----------- fzf ---------- #
 
 if command -v fzf >/dev/null 2>&1; then
-  source <(fzf --zsh)
+  # fzf < 0.48 (e.g. Ubuntu's apt package) has no --zsh flag
+  source <(fzf --zsh 2>/dev/null)
 fi
 
 # ---------- evals --------- #

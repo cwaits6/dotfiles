@@ -1,3 +1,9 @@
+local machine = require("config.machine")
+if not machine.allow_downloads then
+  vim.notify("Dotfiles plugin downloads are disabled. Keeping Neovim in its built-in configuration.", vim.log.levels.INFO)
+  return
+end
+
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
   local lazyrepo = "https://github.com/folke/lazy.nvim.git"
