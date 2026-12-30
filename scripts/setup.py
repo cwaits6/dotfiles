@@ -18,7 +18,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("zsh", "nvim", "ghostty", "herdr", "claude")
 SETTINGS_KEYS = {"profile", "packages", "brewfile", "apt_packages", "allow_downloads",
-                 "skill_sources", "skill_targets"}
+                 "skill_sources", "skill_targets", "skill_binaries"}
 
 
 def read_json(path, default):
@@ -88,10 +88,11 @@ class Setup:
             raise ValueError("allow_downloads must be true or false")
         if config.get("brewfile") is not None and not isinstance(config["brewfile"], str):
             raise ValueError("brewfile must be a path or null")
-        targets = config.get("skill_targets", {})
-        if not isinstance(targets, dict) or not all(isinstance(k, str) and k and
-                                                  isinstance(v, str) and v for k, v in targets.items()):
-            raise ValueError("skill_targets must map agent names to skills directory paths")
+        for field in ("skill_targets", "skill_binaries"):
+            values = config.get(field, {})
+            if not isinstance(values, dict) or not all(isinstance(k, str) and k and
+                                                      isinstance(v, str) and v for k, v in values.items()):
+                raise ValueError(f"{field} must map agent names to nonempty strings")
         for package in config.get("apt_packages", []):
             if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9]+)?(?:=[A-Za-z0-9.+:~_-]+)?", package):
                 raise ValueError(f"Invalid apt package: {package}")
@@ -101,6 +102,12 @@ class Setup:
             return ROOT / value[len("@dotfiles/"):]
         result = Path(value).expanduser()
         return result if result.is_absolute() else self.local / result
+
+    def binary(self, tool):
+        command = self.settings.get("skill_binaries", {}).get(tool, tool)
+        if "/" in command:
+            command = str(self.path(command))
+        return shutil.which(command)
 
     def configure(self):
         profile = input(f"Machine type [work/personal] ({self.settings.get('profile', 'work')}): ").strip()
@@ -158,6 +165,8 @@ class Setup:
         result = self.path(value).resolve()
         if not result.is_file():
             raise ValueError(f"Selected Brewfile is missing: {result}; no fallback will be used")
+        if self.settings.get("profile", "work") == "work" and (result == ROOT or ROOT in result.parents):
+            raise ValueError("Work profile requires a Brewfile outside the public checkout")
         return result
 
     def brew_environment(self):
@@ -258,8 +267,8 @@ class Setup:
             return {}, {}
         desired = {}
         for tool, directory in targets.items():
-            if tool in self.excluded or not directory.parent.is_dir():
-                print(f"Skill target skipped (excluded or absent): {tool}")
+            if tool in self.excluded or not self.binary(tool) or not directory.parent.is_dir():
+                print(f"Skill target skipped (excluded, binary missing, or configuration absent): {tool}")
                 continue
             if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
                 raise ValueError(f"Refusing to modify non-directory or symlinked skills directory: {directory}")
@@ -311,8 +320,8 @@ class Setup:
             directory = ROOT / "claude"
             target = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
             package = ".claude"
-            if not target.is_dir():
-                print("Claude configuration skipped: agent directory does not exist")
+            if not self.binary("claude") or not target.is_dir():
+                print("Claude configuration skipped: installed binary and agent directory are both required")
                 return
         else:
             directory, target, package = ROOT, Path.home(), name

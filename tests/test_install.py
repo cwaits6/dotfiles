@@ -47,6 +47,7 @@ class InstallerTests(unittest.TestCase):
         self.system = "Darwin"
         self.configure()
         self.effects = {}
+        self.binaries = {name: f"/approved/bin/{name}" for name in ("codex", "opencode", "claude", "another", "zsh")}
 
     def configure(self, **values):
         self.local.mkdir(parents=True, exist_ok=True)
@@ -61,6 +62,7 @@ class InstallerTests(unittest.TestCase):
         with patch.dict(os.environ, self.env, clear=True), patch.object(SETUP, "ROOT", self.repo), \
                 patch.object(SETUP.platform, "system", return_value=self.system), \
                 patch.object(SETUP.os, "geteuid", return_value=501), \
+                patch.object(SETUP.shutil, "which", side_effect=lambda name: self.binaries.get(name)), \
                 patch.object(SETUP.subprocess, "run", side_effect=self.mock_command), \
                 patch("subprocess.Popen", side_effect=AssertionError("External processes are forbidden in tests")), \
                 patch("sys.argv", ["install.sh", *args]), \
@@ -522,6 +524,63 @@ class InstallerTests(unittest.TestCase):
         self.run_installer("--skills-only")
         self.assertEqual(list(external.iterdir()), [])
         self.assertFalse(self.state.exists())
+
+    def test_existing_directories_without_binaries_receive_no_skills(self):
+        for directory in (".codex", ".config/opencode", ".claude"):
+            (self.home / directory).mkdir(parents=True)
+        self.binaries.clear()
+        self.run_installer("--skills-only")
+        for directory in (".codex", ".config/opencode", ".claude"):
+            self.assertEqual(list((self.home / directory).iterdir()), [])
+        self.assertFalse(self.state.exists())
+
+    def test_only_installed_enabled_harness_receives_skills(self):
+        for directory in (".codex", ".config/opencode", ".claude"):
+            (self.home / directory).mkdir(parents=True)
+        self.binaries = {"opencode": "/approved/bin/opencode"}
+        self.run_installer("--skills-only")
+        self.assertTrue((self.home / ".config/opencode/skills/example").is_symlink())
+        self.assertEqual(list((self.home / ".codex").iterdir()), [])
+        self.assertEqual(list((self.home / ".claude").iterdir()), [])
+
+    def test_removed_binary_prunes_only_installer_owned_links(self):
+        (self.home / ".codex").mkdir()
+        self.run_installer("--skills-only")
+        private = self.home / ".codex/skills/other-local"
+        private.mkdir()
+        self.binaries.pop("codex")
+        self.run_installer("--skills-only")
+        self.assertFalse((private.parent / "example").is_symlink())
+        self.assertTrue(private.is_dir())
+
+    def test_claude_stow_requires_installed_binary(self):
+        self.configure(packages=["claude"])
+        (self.home / ".claude").mkdir()
+        self.binaries.pop("claude")
+        self.run_installer()
+        self.assertFalse((self.base / "commands").exists())
+        self.assertEqual(list((self.home / ".claude").iterdir()), [])
+
+    def test_custom_harness_binary_and_path_overrides(self):
+        destination = self.base / "another harness"
+        destination.mkdir()
+        self.configure(skill_targets={"custom": str(destination / "skills")},
+                       skill_binaries={"custom": "tools/custom-cli"})
+        self.binaries = {str(self.local / "tools/custom-cli"): "/approved/bin/custom-cli"}
+        self.run_installer("--skills-only")
+        self.assertTrue((destination / "skills/example").is_symlink())
+
+    def test_work_profile_rejects_saved_personal_brewfile_before_commands(self):
+        self.configure(brewfile="@dotfiles/Brewfile")
+        self.run_installer("--install-packages", ok=False)
+        self.assertFalse((self.base / "commands").exists())
+        self.assertFalse((self.home / ".local").exists())
+
+    def test_work_profile_rejects_inherited_personal_brewfile(self):
+        (self.local / "Brewfile").write_text('brew "stow"\n')
+        self.env["HOMEBREW_BUNDLE_FILE"] = str(self.repo / "Brewfile")
+        self.run_installer("--dry-run", "--install-packages", ok=False)
+        self.assertFalse((self.base / "commands").exists())
 
 
 if __name__ == "__main__":

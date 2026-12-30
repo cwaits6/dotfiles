@@ -82,8 +82,9 @@ scope choices using these rules without asking for confirmation.
   Self-maintenance or generic examples do not establish permission to publish.
   Leave work-specific skills, review history, and downloaded plugin skills outside
   this public repository. Do not import local skills automatically.
-- `install.sh` links these skills only for existing, enabled agent configuration
-  directories. Never create a configuration directory for an absent agent.
+- Link skills only when an enabled agent's binary is available and its configured
+  root already exists. Do not execute binaries to detect them or create roots for
+  absent agents. Support private executable/path overrides for custom harnesses.
 - Machine exclusions live in the private local directory's `exclude` file;
   preserve explicitly empty choices and custom paths on updates.
 - Run `python3 -m unittest discover -s tests` for installer or skill-link changes.

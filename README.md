@@ -64,6 +64,8 @@ For another checkout location, keep `DOTFILES_LOCAL_DIR` exported in your local
 environment, or symlink `~/.config/dotfiles` to that checkout. The installer never copies these files into the public repository,
 creates remotes, or commits or pushes them. Git history in each source repository
 records changes; skill links expose edits immediately without another copy.
+Setup does not verify a remote's visibility or control a coding tool's model
+provider. Use the intended private remote and approved coding tools.
 
 A minimal work `settings.json` is:
 
@@ -75,7 +77,8 @@ A minimal work `settings.json` is:
   "apt_packages": [],
   "allow_downloads": false,
   "skill_sources": [],
-  "skill_targets": {}
+  "skill_targets": {},
+  "skill_binaries": {}
 }
 ```
 
@@ -97,7 +100,9 @@ Brewfile selection, from highest precedence:
 Relative paths are relative to the local machine directory. `~` expands normally.
 `@dotfiles/Brewfile` explicitly selects this public repository's personal list.
 `null` disables the saved manifest. A missing selected file stops installation;
-there is no fallback to the personal list.
+there is no fallback to the personal list. Work profiles also reject manifests
+inside this public checkout, including a personal manifest inherited through an
+environment override.
 
 ```sh
 ./install.sh --dry-run --install-packages
@@ -115,7 +120,8 @@ Exclusions do not remove declared taps or block transitive dependencies.
 An approved Brewfile is a selection mechanism, not a replacement for corporate
 package controls. Homebrew resolves dependencies and executes Brewfile Ruby.
 The preview prints the selected file as text without evaluating it; it does not
-calculate a resolved dependency graph.
+calculate a resolved dependency graph. Preview output includes the selected
+Brewfile and local paths; keep that output private when the manifest is private.
 
 On Ubuntu/Debian, `--install-packages` uses only the explicit `apt_packages` list
 in local settings. No default apt list or GitHub fzf installer runs. Use the
@@ -152,7 +158,8 @@ The main installer does not run this helper.
 
 Choose Stow packages in `settings.json`'s `packages`: `zsh`, `nvim`, `ghostty`,
 `herdr`, or `claude`. Excluded configurations are skipped. Claude configuration
-is linked only when its configured agent directory already exists.
+is linked only when its binary is installed and its configured agent directory
+already exists.
 
 Existing top-level regular files receive uniquely named backups before Stow.
 If Stow fails, those originals are restored. Conflicting unrelated links and
@@ -178,17 +185,24 @@ All skill sources are linked directly; none is copied. Add additional versioned
 sources using `skill_sources`, with paths relative to the local directory or
 absolute paths. Missing explicit sources and duplicate skill names stop setup.
 
-By default, setup uses existing agent directories only:
+Setup requires both an installed binary and an existing configuration root:
 
-| Agent | Configuration root |
-| --- | --- |
-| Codex | `${CODEX_HOME:-$HOME/.codex}` |
-| OpenCode | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` |
-| Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` |
+| Agent | Binary on PATH | Configuration root |
+| --- | --- | --- |
+| Codex | `codex` | `${CODEX_HOME:-$HOME/.codex}` |
+| OpenCode | `opencode` | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` |
+| Claude Code | `claude` | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` |
 
-Absent or excluded agent directories are never created. `skill_targets` can add
-or override destinations, for example `{"another-agent": "~/.another/skills"}`;
-the parent directory must already exist.
+Absent, excluded, or uninstalled agents receive no links. Setup does not install
+coding tools or clone harness/skill repositories while linking skills. Launch a
+newly installed tool once to create its configuration directory, then rerun setup.
+
+`skill_targets` can add or override destinations, for example
+`{"another-agent": "~/.another/skills"}`. The parent directory must already exist,
+and the tool name defaults to its binary name. `skill_binaries` can override that,
+for example `{"another-agent": "/approved/tools/another-cli"}`. Binary paths can
+be absolute, start with `~`, or be relative to the private machine directory.
+Detection checks executable availability without running the binary.
 
 ```sh
 ./install.sh --skills-only --dry-run
@@ -199,7 +213,7 @@ Existing local skills and unrelated links are preserved and reported as conflict
 Compare them manually before migrating. Ownership records under
 `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles` let setup repair links after a
 source checkout moves and remove only its own unchanged links when a source skill
-is removed or an agent is excluded. Review history stays outside skill packages.
+is removed or an agent is excluded/uninstalled. Review history stays outside skill packages.
 
 ## Validation
 
